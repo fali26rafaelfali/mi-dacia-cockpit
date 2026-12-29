@@ -97,3 +97,12 @@ test('no inventa un tiempo restante si el servicio no lo da', () => {
   const route = buildDriveRoute([[-5.45, 36.14], [-5.43, 36.15]], 'fallback')
   expect(getRemainingSeconds(route, 0)).toBeNull()
 })
+
+test('en una calle sin nombre indica el destino con una frase correcta', () => {
+  const route = buildDriveRoute([[-5.45, 36.14], [-5.44, 36.145], [-5.43, 36.15]], 'osrm', [
+    { distanceM: 900, name: '', type: 'depart', modifier: 'straight' },
+    { distanceM: 100, name: 'Calle Sol', type: 'turn', modifier: 'left' },
+  ])
+  const far = getNavigationInstruction(route, 0, 'San Roque')
+  expect(getGuidancePresentation(far, '', 'San Roque').instruction).toBe('Continúa recto hacia San Roque')
+})

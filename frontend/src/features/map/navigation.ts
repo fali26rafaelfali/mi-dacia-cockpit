@@ -132,10 +132,9 @@ export function getGuidancePresentation(navigation: NavigationInstruction, curre
       approachingTurn,
     }
   }
-  const road = currentRoad || `dirección ${destination}`
   return {
-    instruction: `Continúa recto por ${road}`,
-    roadName: road,
+    instruction: currentRoad ? `Continúa recto por ${currentRoad}` : `Continúa recto hacia ${destination}`,
+    roadName: currentRoad || `dirección ${destination}`,
     arrow: '↑',
     approachingTurn: false,
   }

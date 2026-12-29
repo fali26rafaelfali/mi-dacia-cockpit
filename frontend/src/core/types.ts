@@ -52,6 +52,27 @@ export interface Trip {
   points: TripPoint[]
 }
 
+/** Latitud, longitud y hora (ms). Compacto porque un viaje largo guarda miles. */
+export type TrackPoint = [latitude: number, longitude: number, timestamp: number]
+
+/** Viaje real en curso, para recuperarlo si se cierra la app. */
+export interface ActiveTrip {
+  tripM: number
+  elapsedS: number
+  maxSpeedKph: number
+  track: TrackPoint[][]
+}
+
+/** Viaje terminado. El recorrido va comprimido con encodeTrack para que quepan muchos. */
+export interface ArchivedTrip {
+  startedAt: number
+  endedAt: number
+  tripM: number
+  elapsedS: number
+  maxSpeedKph: number
+  track: number[][]
+}
+
 export interface Radar {
   id: string
   latitude: number

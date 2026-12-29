@@ -32,7 +32,7 @@ import type { Coordinate } from './features/map/types'
 import { useDemoDrive } from './features/map/useDemoDrive'
 import { useRealDrive } from './features/map/useRealDrive'
 import { buildGpx, decodeTrack, gpxFileName } from './features/map/track'
-import { getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance, type VoiceGuidance } from './features/map/navigation'
+import { carriedStage, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance, type SpokenGuidance, type VoiceGuidance } from './features/map/navigation'
 import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
@@ -77,7 +77,7 @@ function App() {
   const { speak: say, stopSpeaking, synthesisSupported: voiceSupported } = useSpeech('es-ES')
   const { voiceEnabled } = settings
   const speak = useCallback((text: string, interrupt?: boolean) => voiceEnabled && say(text, interrupt), [say, voiceEnabled])
-  const lastNavigationSpeechRef = useRef(0)
+  const lastGuidanceRef = useRef<SpokenGuidance | null>(null)
   const obd = useObd()
   const wakeLock = useWakeLock(wakeWanted)
   const routeContext = useRouteContext(route, drive.telemetry.distanceM)
@@ -147,7 +147,6 @@ function App() {
 
   useEffect(() => {
     spokenManeuversRef.current.clear()
-    spokenMunicipalityRef.current = ''
   }, [route])
 
   useEffect(() => {
@@ -158,11 +157,16 @@ function App() {
     if (!drive.telemetry.isPlaying || !onRoute || !navigation.maneuver) return
     const maneuverId = `${Math.round(navigation.maneuver.distanceM)}-${navigation.maneuver.type}`
     const voice = getVoiceGuidance(navigation, drive.telemetry.roadName, speed)
-    if (!voice || !shouldAnnounceGuidance(spokenManeuversRef.current.get(maneuverId), voice.stage)) return
-    if (voice.stage !== 'now' && Date.now() - lastNavigationSpeechRef.current < 8_000) return
+    if (!voice) return
+    const spoken = spokenManeuversRef.current
+    const now = Date.now()
+    const carried = spoken.has(maneuverId) ? undefined : carriedStage(lastGuidanceRef.current, navigation.maneuver, voice.stage, now)
+    if (carried) spoken.set(maneuverId, carried)
+    if (!shouldAnnounceGuidance(spoken.get(maneuverId), voice.stage)) return
+    if (voice.stage !== 'now' && now - (lastGuidanceRef.current?.atMs ?? 0) < 8_000) return
     if (speak(voice.message)) {
-      spokenManeuversRef.current.set(maneuverId, voice.stage)
-      lastNavigationSpeechRef.current = Date.now()
+      spoken.set(maneuverId, voice.stage)
+      lastGuidanceRef.current = { maneuver: navigation.maneuver, stage: voice.stage, atMs: now }
     }
   }, [drive.telemetry.isPlaying, drive.telemetry.roadName, navigation, onRoute, speed, speak])
 
@@ -172,7 +176,7 @@ function App() {
 
   useEffect(() => {
     const locality = (routeContext.municipality ?? '').trim()
-    if (!drive.telemetry.isPlaying || !locality || navigation.distanceM <= Math.max(350, speed / 3.6 * 25) || Date.now() - lastNavigationSpeechRef.current < 12_000 || spokenMunicipalityRef.current === locality) return
+    if (!drive.telemetry.isPlaying || !locality || navigation.distanceM <= Math.max(350, speed / 3.6 * 25) || Date.now() - (lastGuidanceRef.current?.atMs ?? 0) < 12_000 || spokenMunicipalityRef.current === locality) return
     if (speak(`Circulas por ${locality}`, false)) spokenMunicipalityRef.current = locality
   }, [drive.telemetry.isPlaying, navigation.distanceM, routeContext.municipality, speed, speak])
 
@@ -238,7 +242,7 @@ function App() {
     }
     spokenManeuversRef.current.clear()
     stopSpeaking()
-    lastNavigationSpeechRef.current = 0
+    lastGuidanceRef.current = null
   }
   const toggleObd = async () => {
     if (obd.connected) { obd.disconnect(); return }

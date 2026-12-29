@@ -1,7 +1,9 @@
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
-import { FALLBACK_ROUTE } from './features/demo/constants'
+import { FALLBACK_ROUTE, LA_LINEA } from './features/demo/constants'
+import { distanceBetween } from './features/map/route'
+import type { Coordinate } from './features/map/types'
 
 vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: () => null }))
 
@@ -552,4 +554,43 @@ test('las gasolineras salen por precio desde la posición real y se puede ir a u
   await wait(100)
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(screen.getAllByText('Ubicación actual → BARATA').length).toBeGreaterThan(0)
+})
+
+test.each([
+  ['el mismo giro', 'left', 1, 0],
+  ['otro giro en el mismo cruce', 'right', 1, 1],
+])('al cambiar de ruta con %s la voz no repite lo que acaba de decir', async (_, secondTurn, lefts, rights) => {
+  const spoken = captureSpeech()
+  // Los precios se guardan 10 minutos en memoria: una hora después ya no quedan los de otras pruebas.
+  vi.setSystemTime(Date.now() + 3_600_000)
+  const corner: Coordinate = [LA_LINEA[0] + .0003, LA_LINEA[1]]
+  let turn = 'left'
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (String(url).includes('serviciosmin')) {
+      return new Response(JSON.stringify({ Fecha: '29/12/2026 22:39:42', ResultadoConsulta: 'OK', ListaEESSPrecio: !String(url).includes('/11/') ? [] : [{ IDEESS: '1', Rótulo: 'BARATA', Dirección: 'CALLE REAL', Municipio: 'San Roque', Latitud: '36,190', 'Longitud (WGS84)': '-5,350', Horario: 'L-D: 24H', PrecioProducto: '1,327', 'Tipo Venta': 'P' }] }))
+    }
+    if (!String(url).includes('router.project-osrm.org')) throw new TypeError('sin red')
+    const [start, end] = String(url).split('/driving/')[1].split('?')[0].split(';').map((pair) => pair.split(',').map(Number)) as unknown as [Coordinate, Coordinate]
+    return new Response(JSON.stringify({ code: 'Ok', routes: [{ geometry: { coordinates: [start, corner, end] }, legs: [{ steps: [
+      { distance: distanceBetween(start, corner), duration: 5, name: 'Calle Real', maneuver: { type: 'depart', location: start } },
+      { distance: distanceBetween(corner, end), duration: 600, name: 'Avenida María', maneuver: { type: 'turn', modifier: turn, location: corner } },
+      { distance: 0, duration: 0, name: '', maneuver: { type: 'arrive', location: end } },
+    ] }] }] }))
+  }))
+  const count = (side: string) => spoken.filter((message) => message === `Ahora, gira a la ${side} hacia Avenida María`).length
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(...LA_LINEA)
+  expect(count('izquierda')).toBe(1)
+
+  turn = secondTurn
+  fireEvent.click(screen.getByRole('button', { name: 'Combustible' }))
+  await wait(3_000)
+  fireEvent.click(screen.getByRole('button', { name: 'Ir aquí' }))
+  await wait(100)
+  expect(screen.getAllByText('Ubicación actual → BARATA').length).toBeGreaterThan(0)
+  // Parado en el cruce un buen rato: tampoco debe volver a decirlo.
+  for (let second = 0; second < 60; second += 1) { await sendFix(...LA_LINEA); await wait(1_000) }
+  expect([count('izquierda'), count('derecha')]).toEqual([lefts, rights])
 })

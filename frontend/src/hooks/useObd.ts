@@ -30,15 +30,15 @@ const PROFILES = [
 ]
 
 const PIDS = [
-  { cmd: '010D', header: '410D', apply: (bytes: number[], data: ObdData) => ({ ...data, speedKph: bytes[0] }) },
-  { cmd: '010C', header: '410C', apply: (bytes: number[], data: ObdData) => ({ ...data, rpm: (bytes[0] * 256 + bytes[1]) / 4 }) },
-  { cmd: '0105', header: '4105', apply: (bytes: number[], data: ObdData) => ({ ...data, coolantC: bytes[0] - 40 }) },
-  { cmd: '012F', header: '412F', apply: (bytes: number[], data: ObdData) => ({ ...data, fuelPercent: bytes[0] * 100 / 255 }) },
-  { cmd: '0104', header: '4104', apply: (bytes: number[], data: ObdData) => ({ ...data, engineLoadPercent: bytes[0] * 100 / 255 }) },
-  { cmd: '0111', header: '4111', apply: (bytes: number[], data: ObdData) => ({ ...data, throttlePercent: bytes[0] * 100 / 255 }) },
-  { cmd: '010F', header: '410F', apply: (bytes: number[], data: ObdData) => ({ ...data, intakeC: bytes[0] - 40 }) },
-  { cmd: '0142', header: '4142', apply: (bytes: number[], data: ObdData) => ({ ...data, batteryVoltage: (bytes[0] * 256 + bytes[1]) / 1000 }) },
-  { cmd: '015C', header: '415C', apply: (bytes: number[], data: ObdData) => ({ ...data, oilC: bytes[0] - 40 }) },
+  { cmd: '010D', key: 'speedKph' as const, header: '410D', apply: (bytes: number[], data: ObdData) => ({ ...data, speedKph: bytes[0] }) },
+  { cmd: '010C', key: 'rpm' as const, header: '410C', apply: (bytes: number[], data: ObdData) => ({ ...data, rpm: (bytes[0] * 256 + bytes[1]) / 4 }) },
+  { cmd: '0105', key: 'coolantC' as const, header: '4105', apply: (bytes: number[], data: ObdData) => ({ ...data, coolantC: bytes[0] - 40 }) },
+  { cmd: '012F', key: 'fuelPercent' as const, header: '412F', apply: (bytes: number[], data: ObdData) => ({ ...data, fuelPercent: bytes[0] * 100 / 255 }) },
+  { cmd: '0104', key: 'engineLoadPercent' as const, header: '4104', apply: (bytes: number[], data: ObdData) => ({ ...data, engineLoadPercent: bytes[0] * 100 / 255 }) },
+  { cmd: '0111', key: 'throttlePercent' as const, header: '4111', apply: (bytes: number[], data: ObdData) => ({ ...data, throttlePercent: bytes[0] * 100 / 255 }) },
+  { cmd: '010F', key: 'intakeC' as const, header: '410F', apply: (bytes: number[], data: ObdData) => ({ ...data, intakeC: bytes[0] - 40 }) },
+  { cmd: '0142', key: 'batteryVoltage' as const, header: '4142', apply: (bytes: number[], data: ObdData) => ({ ...data, batteryVoltage: (bytes[0] * 256 + bytes[1]) / 1000 }) },
+  { cmd: '015C', key: 'oilC' as const, header: '415C', apply: (bytes: number[], data: ObdData) => ({ ...data, oilC: bytes[0] - 40 }) },
 ]
 
 export const parseObdBytes = (response: string, header: string) => {
@@ -60,7 +60,8 @@ export function useObd() {
   const writeRef = useRef<BleCharacteristic | null>(null)
   const bufferRef = useRef('')
   const resolverRef = useRef<((response: string) => void) | null>(null)
-  const pollingRef = useRef(false)
+  // Cada conexión tiene su número: un sondeo antiguo no puede escribir datos en otra.
+  const pollSessionRef = useRef(0)
   const decoderRef = useRef(new TextDecoder())
   const encoderRef = useRef(new TextEncoder())
 
@@ -87,23 +88,35 @@ export function useObd() {
   }), [])
 
   const disconnect = useCallback(() => {
-    pollingRef.current = false
+    pollSessionRef.current += 1
     writeRef.current = null
     deviceRef.current?.gatt?.disconnect()
     deviceRef.current = null
+    // Sin adaptador no hay lecturas: conservar la última dejaría el velocímetro clavado.
+    setData({})
     setConnected(false)
     setConnecting(false)
   }, [])
 
   const poll = useCallback(async () => {
-    pollingRef.current = true
-    while (pollingRef.current && writeRef.current) {
+    pollSessionRef.current += 1
+    const session = pollSessionRef.current
+    const active = () => pollSessionRef.current === session
+    while (active() && writeRef.current) {
       for (const pid of PIDS) {
-        if (!pollingRef.current) break
+        if (!active()) break
         try {
           const bytes = parseObdBytes(await send(pid.cmd), pid.header)
-          if (bytes) setData((current) => pid.apply(bytes, current))
-        } catch { /* Un PID no compatible no detiene los demás. */ }
+          if (!active()) break
+          // Un PID sin respuesta válida se queda sin dato; no se conserva el valor anterior.
+          setData((current) => bytes ? pid.apply(bytes, current) : { ...current, [pid.key]: undefined })
+        } catch {
+          if (!active()) break
+          // El adaptador ha dejado de contestar: todas las lecturas pueden ser antiguas.
+          setData({})
+          // Deja llegar una respuesta tardía para que no se confunda con la del siguiente PID.
+          await new Promise((resolve) => window.setTimeout(resolve, 1_000))
+        }
         await new Promise((resolve) => window.setTimeout(resolve, 90))
       }
     }

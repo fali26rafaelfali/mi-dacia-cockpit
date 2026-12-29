@@ -127,6 +127,11 @@
 .cockpit-drive-actions .cockpit-icon-button{width:50px;height:50px}
 .cockpit-gps-error{margin:0;padding:10px 12px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:13px;line-height:1.35}
 
+/* Aviso de mantenimiento en la tarjeta del coche. */
+.cockpit-alert{display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 10px 4px 12px;border:1px solid var(--accent-graphic);border-radius:13px;background:var(--accent-soft);color:var(--accent-text);font-size:13px;text-align:left}
+.cockpit-alert span{display:grid;flex:1;min-width:0;line-height:1.25}
+.cockpit-alert--critical{border-color:var(--danger-graphic);background:var(--danger-soft);color:var(--danger)}
+
 /* ---------- Relojes ---------- */
 .cockpit-gauges{display:flex;flex-direction:column;gap:var(--gap)}
 .cockpit-gauge{margin:0;min-width:0;min-height:0}
@@ -246,6 +251,7 @@
 .cockpit-badge{flex:none;padding:5px 10px;border-radius:12px;background:var(--surface-2);color:var(--muted);font-size:12px;font-weight:600;white-space:nowrap}
 .cockpit-badge--ok{background:var(--ok-soft);color:var(--ok)}
 .cockpit-badge--warning{background:var(--accent-soft);color:var(--accent-text)}
+.cockpit-badge--danger{background:var(--danger-soft);color:var(--danger)}
 .cockpit-vehicle-status{justify-content:space-between}
 .cockpit-card>.cockpit-car-3d{position:relative;flex:1 1 110px;min-height:72px;max-height:230px}
 .cockpit-car-3d img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
@@ -261,6 +267,7 @@
 .cockpit-fuel .cockpit-bar b{border-radius:5px}
 .cockpit-fuel--low .cockpit-bar b{background:var(--danger-graphic)}
 .cockpit-tiles{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cockpit-tiles--three{grid-template-columns:repeat(3,minmax(0,1fr))}
 .cockpit-tile{display:grid;gap:4px;align-content:start;padding:10px 12px;border-radius:14px;background:var(--surface-2)}
 .cockpit-tile--wide{grid-column:1/-1}
 .cockpit-tile>span{display:flex;align-items:center;gap:6px;overflow:hidden;color:var(--muted);font-size:12px;font-weight:500;white-space:nowrap}
@@ -276,13 +283,13 @@
 /* ---------- Menú ---------- */
 .cockpit-drawer-layer{position:fixed;z-index:20;inset:0}
 .cockpit-scrim{position:absolute;inset:0;border:0;background:#000000a6}
-.cockpit-side-menu{position:absolute;inset:0 auto 0 0;display:flex;flex-direction:column;width:min(1120px,calc(100vw - 56px));border-right:1px solid var(--line);background:var(--surface);animation:cockpit-menu-in .18s ease-out}
+.cockpit-side-menu{position:absolute;inset:0 auto 0 0;display:flex;flex-direction:column;width:min(760px,calc(100vw - 56px));border-right:1px solid var(--line);background:var(--surface);animation:cockpit-menu-in .18s ease-out}
 @keyframes cockpit-menu-in{from{opacity:0;transform:translateX(-24px)}}
 .cockpit-side-menu__head{display:flex;flex:none;align-items:center;gap:12px;height:var(--header);padding:0 var(--gap);border-bottom:1px solid var(--line)}
 .cockpit-side-menu__head div{display:grid;flex:1;gap:1px}
 .cockpit-side-menu__head strong{font-size:17px}
 .cockpit-side-menu__head small{color:var(--muted);font-size:12px}
-.cockpit-side-menu nav{display:grid;flex:1;grid-template-columns:repeat(3,minmax(0,1fr));gap:0 14px;align-content:start;overflow-y:auto;overscroll-behavior:contain;padding:12px var(--gap) 16px}
+.cockpit-side-menu nav{display:grid;flex:1;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 14px;align-content:start;overflow-y:auto;overscroll-behavior:contain;padding:12px var(--gap) 16px}
 .cockpit-side-menu__section{display:grid;align-content:start;gap:2px}
 .cockpit-side-menu__section h2{display:flex;align-items:baseline;gap:8px;margin:0;padding:4px 12px 8px;color:var(--accent-text);font-size:14px;font-weight:700}
 .cockpit-side-menu__section h2 small{color:var(--muted);font-size:12px;font-weight:500}
@@ -310,6 +317,7 @@
 .cockpit-dialog p{margin:0;font-size:15px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
 .cockpit-dialog ul:not([role]){display:grid;gap:6px;margin:0;padding-left:20px;font-size:15px;line-height:1.45}
 .cockpit-dialog p.cockpit-dialog__note{color:var(--muted);font-size:13px}
+.cockpit-dialog p.cockpit-dialog__ok{padding:10px 12px;border-radius:12px;background:var(--ok-soft);color:var(--ok);font-size:14px}
 .cockpit-dialog p.cockpit-dialog__error{padding:10px 12px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:14px}
 
 .cockpit-list{display:grid;gap:8px}
@@ -324,6 +332,50 @@
 .cockpit-list .cockpit-chip-button:hover{background:var(--surface-3)}
 .cockpit-list .cockpit-chip-button--danger{background:var(--danger-soft)}
 
+.cockpit-list__title{display:flex!important;align-items:start;gap:11px!important}
+.cockpit-list__title>div{display:grid;gap:3px}
+.cockpit-list__title .cockpit-icon{color:var(--accent-text)}
+.cockpit-list article>.cockpit-badge{display:block;align-self:start}
+.cockpit-list [class=cockpit-badge]{background:var(--surface)}
+.cockpit-list article>form{display:grid;gap:12px;margin-top:10px}
+.cockpit-list form .cockpit-list__actions{display:flex;flex-wrap:wrap;gap:8px}
+.cockpit-list .cockpit-chip-button--accent{border-color:transparent;background:var(--accent);color:var(--on-accent)}
+.cockpit-list .cockpit-chip-button--accent:hover{background:#ffc84d}
+.cockpit-list--codes{gap:6px}
+.cockpit-list--codes article{grid-template-columns:62px minmax(0,1fr);align-items:baseline;padding:10px 14px}
+.cockpit-list b.cockpit-price{font-size:20px}
+.cockpit-price--best{color:var(--ok)}
+
+/* Campos, interruptores y filtros. */
+.cockpit-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.cockpit-field{display:grid;gap:6px;min-width:0}
+.cockpit-field label,.cockpit-select span{color:var(--muted);font-size:13px;font-weight:600}
+.cockpit-field input,.cockpit-select select{width:100%;min-width:0;height:50px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
+.cockpit-field input::placeholder{color:var(--muted);font-weight:500;opacity:.75}
+.cockpit-field input:focus,.cockpit-select select:focus{border-color:var(--accent-graphic);box-shadow:0 0 0 1px var(--accent-graphic)}
+.cockpit-form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.cockpit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
+.cockpit-filters .cockpit-segmented button{min-width:0;padding:0 8px;overflow:hidden;text-overflow:ellipsis}
+.cockpit-dialog .cockpit-segmented{min-width:0;background:var(--surface-2)}
+.cockpit-dialog .cockpit-segmented button.is-active{background:var(--accent);color:var(--on-accent)}
+.cockpit-select{display:grid;min-width:0}
+.cockpit-filters .cockpit-select span{position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%)}
+.cockpit-select--row{grid-template-columns:minmax(0,1fr) minmax(0,190px);align-items:center;gap:12px;min-height:60px;padding:5px 8px 5px 14px;border-radius:16px;background:var(--surface-2)}
+.cockpit-select--row span{color:var(--text);font-size:15px}
+.cockpit-switch{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:8px 14px;border:0;border-radius:16px;background:var(--surface-2);color:var(--text);text-align:left}
+.cockpit-switch:hover{background:var(--surface-3)}
+.cockpit-switch span{display:grid;flex:1;gap:2px;min-width:0}
+.cockpit-switch strong{font-size:15px;font-weight:600}
+.cockpit-switch small{color:var(--muted);font-size:13px;line-height:1.35}
+.cockpit-switch i{position:relative;flex:none;width:52px;height:30px;border-radius:15px;background:var(--line-strong);transition:background-color .15s ease}
+.cockpit-switch i:after{content:"";position:absolute;top:3px;left:3px;width:24px;height:24px;border-radius:50%;background:#fff;transition:transform .15s ease}
+.cockpit-switch[aria-checked=true] i{background:var(--accent-graphic)}
+.cockpit-switch[aria-checked=true] i:after{transform:translateX(22px)}
+.cockpit-stepper{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px;border-radius:16px;background:var(--surface-2)}
+.cockpit-stepper .cockpit-icon-button{width:60px;height:52px;background:var(--surface)}
+.cockpit-stepper output{font-size:28px;font-weight:700}
+.cockpit-stepper small{color:var(--muted);font-size:14px;font-weight:600}
+
 .cockpit-route-planner{width:min(560px,100%)}
 .cockpit-route-planner__fields{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;align-items:center;justify-items:start}
 .cockpit-route-planner__swap{grid-row:1/4;grid-column:2}
@@ -333,7 +385,7 @@
 .cockpit-location-search label{color:var(--muted);font-size:13px;font-weight:600}
 .cockpit-location-search__field{position:relative}
 .cockpit-location-search__field .cockpit-icon{position:absolute;top:50%;left:14px;color:var(--muted);transform:translateY(-50%)}
-.cockpit-location-search input{width:100%;height:50px;padding:0 40px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface-2);color:var(--text);font:600 16px/1 inherit;font-family:inherit}
+.cockpit-location-search input{width:100%;height:50px;padding:0 40px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface-2);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
 .cockpit-location-search input:focus{border-color:var(--accent-graphic);box-shadow:0 0 0 1px var(--accent-graphic)}
 .cockpit-location-search__field i{position:absolute;top:50%;right:14px;width:16px;height:16px;margin-top:-8px;border:2px solid var(--line-strong);border-top-color:var(--accent-graphic);border-radius:50%;animation:cockpit-search-spin .7s linear infinite}
 @keyframes cockpit-search-spin{to{transform:rotate(360deg)}}
@@ -377,6 +429,7 @@
   .cockpit-drive-actions .cockpit-icon-button{width:46px;height:46px}
   .cockpit-segmented{padding:3px}
   .cockpit-card{gap:10px;padding:12px}
+  .cockpit-alert~.cockpit-car-3d{min-height:52px}
   .cockpit-tile{gap:2px;padding:7px 10px}
   .cockpit-tile strong{font-size:18px}
   .cockpit-fuel .cockpit-bar{margin:6px 0}
@@ -386,7 +439,7 @@
   .cockpit-turn h2{font-size:17px}
   .cockpit-map-tools button{height:48px}
   .cockpit-map .maplibregl-ctrl-top-right{top:166px}
-  .cockpit-side-menu nav{padding-top:8px;padding-bottom:8px}
+  .cockpit-side-menu nav{gap:4px 14px;padding-top:8px;padding-bottom:8px}
   .cockpit-side-menu__section h2{padding:2px 12px 4px}
   .cockpit-side-menu__item{min-height:49px;padding:3px 12px}
   .cockpit-side-menu__copy strong{font-size:14px}
@@ -406,7 +459,7 @@
   .cockpit-gauge{width:100%}
   .cockpit-tab-content{display:flex;flex:1;flex-direction:column}
   .cockpit-card{flex:1}
-  .cockpit-side-menu nav{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:18px}
+  .cockpit-side-menu nav{row-gap:18px}
 }
 @media(max-width:700px){
   .cockpit-shell{--gap:9px}
@@ -425,7 +478,9 @@
   .cockpit-turn{gap:0 10px}
   .cockpit-turn__arrow{width:48px;height:48px}
   .cockpit-turn h2{font-size:16px}
-  .cockpit-side-menu nav{grid-template-columns:minmax(0,1fr)}
+  .cockpit-side-menu nav,.cockpit-filters{grid-template-columns:minmax(0,1fr)}
+  .cockpit-tiles--three{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .cockpit-tiles--three>:first-child{grid-column:1/-1}
 }
 @media(prefers-reduced-motion:reduce){
   .cockpit-shell *,.cockpit-shell :before{animation:none!important;transition:none!important}

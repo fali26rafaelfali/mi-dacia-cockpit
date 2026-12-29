@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Speedometer, Tachometer } from './components/Gauges'
 import { Header, QuickActions, SideMenu, Tabs, ToolDialog } from './components/Navigation'
 import type { SideMenuSection } from './components/Navigation'
@@ -11,9 +11,19 @@ import { EmergencyDialog } from './components/EmergencyDialog'
 import { ParkingDialog } from './components/ParkingDialog'
 import { RestoreDialog } from './components/RestoreDialog'
 import { TripHistoryDialog } from './components/TripHistoryDialog'
+import { BackupDialog } from './components/BackupDialog'
+import { FaultCodesDialog } from './components/FaultCodesDialog'
+import { FuelPricesDialog } from './components/FuelPricesDialog'
+import { MaintenanceDialog } from './components/MaintenanceDialog'
+import { RefuelsDialog } from './components/RefuelsDialog'
+import { SettingsDialog } from './components/SettingsDialog'
 import { fileStamp, formatKm } from './core/format'
-import type { TrackPoint } from './core/types'
+import { cockpitStorage } from './core/storage'
+import type { CockpitSettings, FuelStation, TrackPoint } from './core/types'
 import { createBackup } from './features/backup/backup'
+import { FUELS } from './features/fuel/fuelPrices'
+import { byDate, refuelStats } from './features/fuel/refuels'
+import { maintenanceAlerts } from './features/maintenance/maintenance'
 import { CockpitMap } from './features/map/CockpitMap'
 import { LA_LINEA, SAN_ROQUE } from './features/demo/constants'
 import { createFallbackRoute, distanceBetween, fetchDemoRoute } from './features/map/route'
@@ -26,10 +36,13 @@ import { getGuidancePresentation, getNavigationInstruction, getRemainingSeconds,
 import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
+import { useSpeedWarning } from './hooks/useSpeedWarning'
 import { useObd } from './hooks/useObd'
 import { useResolvedTheme } from './hooks/useResolvedTheme'
 import { useWakeLock } from './hooks/useWakeLock'
 import './App.css'
+
+type Dialog = 'route' | 'fuel' | 'food' | 'parking' | 'history' | 'refuels' | 'maintenance' | 'faults' | 'settings' | 'backup' | 'restore' | 'sos'
 
 function App() {
   const [route, setRoute] = useState(() => createFallbackRoute())
@@ -38,12 +51,10 @@ function App() {
   const [destination, setDestination] = useState<DemoLocation>({ label: 'San Roque', coordinate: SAN_ROQUE })
   const [rerouting, setRerouting] = useState(false)
   const [rerouteFailed, setRerouteFailed] = useState(false)
-  const [routePlannerOpen, setRoutePlannerOpen] = useState(false)
-  const [foodDialogOpen, setFoodDialogOpen] = useState(false)
-  const [emergencyOpen, setEmergencyOpen] = useState(false)
-  const [parkingOpen, setParkingOpen] = useState(false)
-  const [historyOpen, setHistoryOpen] = useState(false)
-  const [restoreOpen, setRestoreOpen] = useState(false)
+  const [dialog, setDialog] = useState<Dialog | null>(null)
+  const [settings, setSettings] = useState(() => cockpitStorage.loadSettings())
+  const [refuels, setRefuels] = useState(() => cockpitStorage.loadRefuels())
+  const [maintenance, setMaintenance] = useState(() => cockpitStorage.loadMaintenance())
   const [driveMode, setDriveMode] = useState<'demo' | 'real'>('demo')
   const demo = useDemoDrive({ route, autoPlay: false })
   const real = useRealDrive({ route, enabled: driveMode === 'real' })
@@ -63,7 +74,9 @@ function App() {
   const lastRerouteCoordinateRef = useRef<Coordinate | null>(null)
   const latestGpsCoordinateRef = useRef(real.gpsCoordinate)
   const [clock, setClock] = useState(() => new Date())
-  const { speak, stopSpeaking } = useSpeech('es-ES')
+  const { speak: say, stopSpeaking, synthesisSupported: voiceSupported } = useSpeech('es-ES')
+  const { voiceEnabled } = settings
+  const speak = useCallback((text: string, interrupt?: boolean) => voiceEnabled && say(text, interrupt), [say, voiceEnabled])
   const lastNavigationSpeechRef = useRef(0)
   const obd = useObd()
   const wakeLock = useWakeLock(wakeWanted)
@@ -90,12 +103,17 @@ function App() {
 
   const telemetryMode = driveMode === 'demo' ? 'demo' : obd.connected ? 'obd' : 'gps'
   const speed = driveMode === 'real' && obd.data.speedKph !== undefined ? obd.data.speedKph : drive.telemetry.speedKph
+  useSpeedWarning(speed, settings.speedWarningKph, speak)
   const rpm = driveMode === 'demo' ? speed ? 850 + speed * 31 : 0 : telemetryMode === 'obd' ? obd.data.rpm : undefined
   if (driveMode === 'demo') demoMaxSpeedRef.current = Math.max(demoMaxSpeedRef.current, speed)
   const remainingKm = Math.max(0, (route.distanceM - drive.telemetry.distanceM) / 1000)
   const durationMinutes = Math.max(0, Math.round(drive.telemetry.elapsedS / 60))
   const tripKm = (driveMode === 'real' ? real.tripM : drive.telemetry.distanceM) / 1000
   const averageKmh = drive.telemetry.elapsedS > 1 ? tripKm / (drive.telemetry.elapsedS / 3600) : 0
+  // El consumo real solo se sabe por los repostajes apuntados: el GPS no lo mide.
+  const measuredConsumption = refuelStats(refuels, clock.getTime()).averageL100Km
+  const lastFuelPrice = byDate(refuels).at(-1)?.pricePerLiter ?? 0
+  const alerts = maintenanceAlerts(maintenance, refuels, clock.getTime())
   const averageConsumption = 6.2
   const consumedLiters = tripKm * averageConsumption / 100
   const simulatedFuelPercent = Math.max(0, 72 - consumedLiters / 50 * 100)
@@ -245,7 +263,7 @@ function App() {
       setRoute(nextRoute)
       setDestination(to)
       setRouteLabels({ from: from.label, to: to.label })
-      setRoutePlannerOpen(false)
+      setDialog(null)
     } finally {
       if (routeRequestRef.current === controller) {
         routeRequestRef.current = null
@@ -254,8 +272,17 @@ function App() {
     }
   }
 
+  const goToStation = (from: Coordinate, station: FuelStation) =>
+    chooseDemoRoute({ label: 'Ubicación actual', coordinate: from }, { label: station.name, coordinate: [station.longitude, station.latitude] })
+
+  const updateSettings = (patch: Partial<CockpitSettings>) => {
+    const next = { ...settings, ...patch }
+    setSettings(next)
+    if (!next.voiceEnabled) stopSpeaking()
+    if (!cockpitStorage.saveSettings(next)) showTool('Ajustes', 'La tablet no deja guardar este cambio: se perderá al cerrar la app.', 'sliders')
+  }
+
   const showTool = (title: string, text: string, icon?: IconName) => setTool({ title, text, icon })
-  const obdTool = (title: string) => showTool(title, 'Conecta un adaptador Bluetooth OBD al vehículo para consultar datos reales. La demostración no crea códigos, VIN ni estados de avería inventados.', 'plug')
   const download = (name: string, content: string, type: string) => {
     const url = URL.createObjectURL(new Blob([content], { type }))
     const anchor = document.createElement('a')
@@ -264,11 +291,11 @@ function App() {
     anchor.click()
     URL.revokeObjectURL(url)
   }
-  const exportBackup = () => {
-    download(`cockpit-backup-${fileStamp(Date.now())}.json`, JSON.stringify(createBackup(), null, 2), 'application/json')
-    showTool('Copia de seguridad', 'Copia enviada a las descargas de la tablet. Guárdala también fuera de ella, por si se estropea o se pierde. Incluye tus ajustes y los lugares y horas de tus recorridos, sin contraseña. Para recuperarla usa "Restaurar copia".')
-  }
-  const reloadSettings = () => {
+  const exportBackup = () => download(`cockpit-backup-${fileStamp(Date.now())}.json`, JSON.stringify(createBackup(), null, 2), 'application/json')
+  const reloadSaved = () => {
+    setSettings(cockpitStorage.loadSettings())
+    setRefuels(cockpitStorage.loadRefuels())
+    setMaintenance(cockpitStorage.loadMaintenance())
     setTheme(localStorage.getItem('cockpit_theme') ?? 'dark')
     setWakeWanted(localStorage.getItem('cockpit_wake') !== '0')
   }
@@ -276,14 +303,7 @@ function App() {
     download(gpxFileName(track), buildGpx(track), 'application/gpx+xml')
     showTool('Descargar recorrido', `Recorrido de ${formatKm(tripM)} enviado a las descargas de la tablet. Incluye lugares y horas exactas: tenlo en cuenta antes de compartirlo.`)
   }
-  const downloadGpx = () => {
-    const track = real.getTrack().filter((points) => points.length > 1)
-    if (!track.length) {
-      showTool('Descargar recorrido', 'No hay ningún recorrido en curso. Se graba solo mientras conduces con REAL GPS; la demo no se graba. Los viajes terminados están en "Historial de viajes".')
-      return
-    }
-    downloadTrack(track, real.tripM)
-  }
+  const currentTrack = () => real.getTrack().filter((points) => points.length > 1)
   const realTripKm = formatKm(real.tripM)
   const recording = driveMode === 'real' && real.telemetry.isPlaying && real.hasFix && !real.error
   const recordedSince = real.getTrack()[0]?.[0]?.[2]
@@ -294,7 +314,7 @@ function App() {
     ? { state: 'Grabando', text: `Se está grabando tu recorrido real: ${realTripKm}. Deja la app abierta y la pantalla encendida: si cambias de aplicación, ese tramo no se graba.` }
     : real.tripM > 0
       ? { state: 'En pausa', text: `Hay ${realTripKm} guardados en esta tablet${recordedSinceText}. Si conduces con REAL GPS se suman a este recorrido. Para empezar otro pulsa "Reiniciar recorrido": este pasará al historial.` }
-      : { state: 'Parada', text: 'La grabación empieza sola al conducir con REAL GPS. La demo no se graba.' }
+      : { state: 'Sin empezar', text: 'La grabación empieza sola al conducir con REAL GPS. La demo no se graba.' }
   const cycleTheme = () => {
     const next = theme === 'dark' ? 'light' : theme === 'light' ? 'system' : 'dark'
     setTheme(next)
@@ -314,38 +334,31 @@ function App() {
   // Refleja si el bloqueo está concedido de verdad, no solo si se ha pedido.
   const wakeLabel = !wakeWanted ? 'Desactivada' : wakeLock.active ? 'Activada' : wakeLock.supported ? 'No concedida' : 'No compatible'
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
+  const closeDialog = () => setDialog(null)
+  const open = (name: Dialog) => () => setDialog(name)
+  const alertCount = alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos`
   const menuSections: SideMenuSection[] = [
-    { id: 'faults', label: 'Averías', hint: 'Con adaptador OBD', items: [
-      { id: 'dtc', label: 'Ver averías', subtitle: 'Códigos de fallo guardados', icon: 'alert', onSelect: () => obdTool('Ver averías') },
-      { id: 'dtc-list', label: 'Lista de averías', subtitle: 'Buscar qué significa un código', icon: 'list', onSelect: () => obdTool('Lista de averías') },
-      { id: 'mil', label: 'Estado del testigo', subtitle: 'Luz del motor', icon: 'engine', onSelect: () => obdTool('Estado del testigo') },
-      { id: 'itv', label: 'Check pre-ITV', subtitle: 'Comprobación mediante OBD', icon: 'checklist', onSelect: () => obdTool('Check pre-ITV') },
-      { id: 'pending', label: 'Códigos pendientes', subtitle: 'Fallos en proceso y permanentes', icon: 'clock', onSelect: () => obdTool('Códigos pendientes') },
-      { id: 'freeze', label: 'Datos congelados', subtitle: 'Sensores en el momento del fallo', icon: 'snowflake', onSelect: () => obdTool('Datos congelados') },
-      { id: 'clear', label: 'Borrar averías', subtitle: 'Requiere conexión y confirmación', icon: 'eraser', danger: true, onSelect: () => obdTool('Borrar averías') },
-      { id: 'vin', label: 'Ver VIN', subtitle: 'Número de bastidor', icon: 'hash', onSelect: () => obdTool('Ver VIN') },
-      { id: 'diag', label: 'Diagnóstico de datos', subtitle: 'Datos disponibles del vehículo', icon: 'activity', onSelect: () => { setTab('engine'); showTool('Diagnóstico', 'Panel del motor abierto. Conecta OBD para sustituir la demostración por datos reales.') } },
+    { id: 'journey', label: 'Viaje', items: [
+      { id: 'route', label: 'Elegir ruta', subtitle: `${routeLabels.from} → ${routeLabels.to}`, icon: 'route', onSelect: open('route') },
+      { id: 'fuel', label: 'Gasolineras', subtitle: `Precios oficiales de ${FUELS[settings.fuelType].label}`, icon: 'fuel', onSelect: open('fuel') },
+      { id: 'food', label: 'Comer en ruta', subtitle: routeContext.foodLoading ? 'Buscando lugares reales…' : routeContext.foodError ? 'El buscador no responde ahora' : `${foodStopsAhead.length} opciones próximas`, icon: 'food', onSelect: open('food') },
+      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Ver o guardar la posición del coche', icon: 'parking', onSelect: open('parking') },
+      { id: 'history', label: 'Historial de viajes', subtitle: 'Viaje actual, anteriores y descargas', icon: 'history', state: recordingInfo.state === 'Sin empezar' ? undefined : recordingInfo.state, onSelect: open('history') },
     ] },
-    { id: 'journey', label: 'Viaje y mapa', items: [
-      { id: 'route-demo', label: 'Elegir ruta', subtitle: `${routeLabels.from} → ${routeLabels.to}`, icon: 'route', onSelect: () => setRoutePlannerOpen(true) },
-      { id: 'food-route', label: 'Comer en ruta', subtitle: routeContext.foodLoading ? 'Buscando lugares reales…' : `${foodStopsAhead.length} opciones próximas`, icon: 'food', onSelect: () => setFoodDialogOpen(true) },
-      { id: 'history', label: 'Historial de viajes', subtitle: 'Trayectos guardados y total', icon: 'history', onSelect: () => setHistoryOpen(true) },
-      { id: 'radars', label: 'Radares', subtitle: 'Avisos mediante GPS', icon: 'camera', onSelect: () => showTool('Radares', 'El servicio de radares está preparado para conectarse al bloque de navegación.') },
-      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Ver o guardar la posición del coche', icon: 'parking', onSelect: () => setParkingOpen(true) },
-      { id: 'prices', label: 'Precios de gasolineras', subtitle: 'Combustibles cercanos', icon: 'fuel', onSelect: () => showTool('Precios de gasolineras', 'El servicio de precios queda identificado para conectarlo al servidor FastAPI.') },
-      { id: 'refuels', label: 'Repostajes', subtitle: 'Consumo y gasto mensual', icon: 'receipt', onSelect: () => showTool('Repostajes', 'No hay repostajes guardados todavía.') },
-      { id: 'gpx', label: 'Grabar ruta', subtitle: 'Se graba sola con REAL GPS', icon: 'record', state: recordingInfo.state, onSelect: () => showTool('Grabar ruta', recordingInfo.text) },
-      { id: 'gpx-download', label: 'Descargar recorrido GPX', subtitle: 'Por dónde has ido de verdad', icon: 'download', onSelect: downloadGpx },
+    { id: 'car', label: 'Coche', items: [
+      { id: 'refuels', label: 'Repostajes', subtitle: 'Consumo real y gasto', icon: 'receipt', onSelect: open('refuels') },
+      { id: 'maintenance', label: 'Mantenimiento', subtitle: 'ITV, seguro, aceite y neumáticos', icon: 'wrench', state: alerts.length ? alertCount : undefined, onSelect: open('maintenance') },
+      { id: 'faults', label: 'Códigos de avería', subtitle: 'Buscar qué significa un código', icon: 'alert', onSelect: open('faults') },
     ] },
-    { id: 'screen', label: 'Pantalla y sistema', items: [
-      { id: 'fullscreen', label: 'Pantalla completa', subtitle: 'Ocultar las barras del navegador', icon: 'fullscreen', onSelect: () => { void toggleFullscreen() } },
+    { id: 'screen', label: 'Pantalla', items: [
       { id: 'theme', label: 'Tema', subtitle: 'Claro, oscuro o automático', icon: 'sun', state: themeLabel, onSelect: cycleTheme },
-      { id: 'wake', label: 'Pantalla siempre encendida', subtitle: 'Evitar el bloqueo', icon: 'screen', state: wakeLabel, onSelect: toggleWakeLock },
-      { id: 'settings', label: 'Ajustes', subtitle: 'Unidades, voz y límites', icon: 'sliders', onSelect: () => showTool('Ajustes', `Tema: ${themeLabel}. Pantalla siempre encendida: ${wakeLabel.toLocaleLowerCase('es')}. Los ajustes permanecen guardados en esta tablet.`) },
-      { id: 'backup', label: 'Copia de seguridad', subtitle: 'Exportar los datos de la tablet', icon: 'backup', onSelect: exportBackup },
-      { id: 'restore', label: 'Restaurar copia', subtitle: 'Recuperar viajes y ajustes', icon: 'restore', onSelect: () => setRestoreOpen(true) },
+      { id: 'fullscreen', label: 'Pantalla completa', subtitle: 'Ocultar las barras del navegador', icon: 'fullscreen', onSelect: () => { void toggleFullscreen() } },
       { id: 'hud', label: 'Modo HUD', subtitle: 'Reflejar en el parabrisas', icon: 'windshield', state: hudMode ? 'Activado' : 'Normal', onSelect: () => setHudMode((active) => !active) },
-      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'phone', danger: true, onSelect: () => setEmergencyOpen(true) },
+    ] },
+    { id: 'system', label: 'Sistema', items: [
+      { id: 'settings', label: 'Ajustes', subtitle: 'Voz, velocidad y combustible', icon: 'sliders', state: voiceEnabled ? undefined : 'Sin voz', onSelect: open('settings') },
+      { id: 'backup', label: 'Copia de seguridad', subtitle: 'Guardar o restaurar tus datos', icon: 'backup', onSelect: open('backup') },
+      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'phone', danger: true, onSelect: open('sos') },
     ] },
   ]
 
@@ -364,11 +377,11 @@ function App() {
       </Header>
       <section className="cockpit-main">
         <aside className="cockpit-left-rail">
-          <button className="cockpit-route-select-button" type="button" onClick={() => setRoutePlannerOpen(true)}><Icon name="route" size={20} /><span>{routeLabels.from} → {routeLabels.to}</span></button>
+          <button className="cockpit-route-select-button" type="button" onClick={() => setDialog('route')}><Icon name="route" size={20} /><span>{routeLabels.from} → {routeLabels.to}</span></button>
           {driveMode === 'real' && real.error && <p className="cockpit-gps-error">{real.error}</p>}
           {/* Sin señal de límite: la app no tiene ninguna fuente fiable de límites reales. */}
           <div className="cockpit-gauges">
-            <Speedometer speed={speed} />
+            <Speedometer speed={speed} warningKph={settings.speedWarningKph ?? undefined} />
             <Tachometer rpm={rpm} />
           </div>
           <div className="cockpit-drive-actions">
@@ -386,20 +399,26 @@ function App() {
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />
           <div className="cockpit-tab-content" id={`cockpit-panel-${tab}`} role="tabpanel" aria-labelledby={`cockpit-tab-${tab}`}>
-            {tab === 'drive' && <VehicleStatus dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} />}
-            {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: driveMode === 'real' ? real.maxSpeedKph : demoMaxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : 0, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? real.altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
+            {tab === 'drive' && <VehicleStatus dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} alerts={alerts.map(({ kind, label, text, level }) => ({ id: kind, title: label, description: text, level: level === 'overdue' ? 'critical' : 'warning' }))} onAlertsClick={() => setDialog('maintenance')} />}
+            {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: driveMode === 'real' ? real.maxSpeedKph : demoMaxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : measuredConsumption ?? 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : tripKm * (measuredConsumption ?? 0) / 100 * lastFuelPrice, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? real.altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
             {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
           </div>
-          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: 'route', onClick: () => setRoutePlannerOpen(true) }, { id: 'fuel', label: 'Combustible', icon: 'fuel', onClick: () => setTab('drive') }, { id: 'parking', label: 'Aparcar', icon: 'parking', onClick: () => setParkingOpen(true) }, { id: 'food', label: 'Comer', icon: 'food', onClick: () => setFoodDialogOpen(true) }]} />
+          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: 'route', onClick: () => setDialog('route') }, { id: 'fuel', label: 'Combustible', icon: 'fuel', onClick: () => setDialog('fuel') }, { id: 'parking', label: 'Aparcar', icon: 'parking', onClick: () => setDialog('parking') }, { id: 'food', label: 'Comer', icon: 'food', onClick: () => setDialog('food') }]} />
         </aside>
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
-      {routePlannerOpen && <RoutePlanner fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} onClose={() => setRoutePlannerOpen(false)} onApply={chooseDemoRoute} />}
-      {foodDialogOpen && <FoodStopsDialog stops={foodStopsAhead} currentDistanceM={drive.telemetry.distanceM} loading={routeContext.foodLoading} error={routeContext.foodError} onClose={() => setFoodDialogOpen(false)} />}
-      {historyOpen && <TripHistoryDialog onDownload={(trip) => downloadTrack(decodeTrack(trip.track), trip.tripM)} onClose={() => setHistoryOpen(false)} />}
-      {restoreOpen && <RestoreDialog onRestored={reloadSettings} onClose={() => setRestoreOpen(false)} />}
-      {parkingOpen && <ParkingDialog lastKnown={real.lastFix} onClose={() => setParkingOpen(false)} />}
-      {emergencyOpen && <EmergencyDialog lastKnown={real.lastFix} onClose={() => setEmergencyOpen(false)} />}
+      {dialog === 'route' && <RoutePlanner fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} onClose={closeDialog} onApply={chooseDemoRoute} />}
+      {dialog === 'fuel' && <FuelPricesDialog lastKnown={real.lastFix} destination={destination} fuel={settings.fuelType} onFuelChange={(fuelType) => updateSettings({ fuelType })} onGo={goToStation} onClose={closeDialog} />}
+      {dialog === 'food' && <FoodStopsDialog stops={foodStopsAhead} currentDistanceM={drive.telemetry.distanceM} loading={routeContext.foodLoading} error={routeContext.foodError} onClose={closeDialog} />}
+      {dialog === 'parking' && <ParkingDialog lastKnown={real.lastFix} onClose={closeDialog} />}
+      {dialog === 'history' && <TripHistoryDialog current={recordingInfo} onDownloadCurrent={currentTrack().length ? () => downloadTrack(currentTrack(), real.tripM) : undefined} onDownload={(trip) => downloadTrack(decodeTrack(trip.track), trip.tripM)} onClose={closeDialog} />}
+      {dialog === 'refuels' && <RefuelsDialog fuel={settings.fuelType} onChange={setRefuels} onClose={closeDialog} />}
+      {dialog === 'maintenance' && <MaintenanceDialog refuels={refuels} onChange={setMaintenance} onClose={closeDialog} />}
+      {dialog === 'faults' && <FaultCodesDialog onClose={closeDialog} />}
+      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} voiceSupported={voiceSupported} onTestVoice={() => { say('La voz funciona. Así sonarán las indicaciones.') }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} onClose={closeDialog} />}
+      {dialog === 'backup' && <BackupDialog onSave={exportBackup} onRestore={() => setDialog('restore')} onClose={closeDialog} />}
+      {dialog === 'restore' && <RestoreDialog onRestored={reloadSaved} onClose={closeDialog} />}
+      {dialog === 'sos' && <EmergencyDialog lastKnown={real.lastFix} onClose={closeDialog} />}
       {tool && <ToolDialog title={tool.title} text={tool.text} icon={tool.icon} onClose={() => setTool(null)} />}
     </main>
   )

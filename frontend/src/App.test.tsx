@@ -226,7 +226,9 @@ test('fuera de ruta ni la pantalla ni la voz dan indicaciones falsas', async () 
 
 test('el GPX descarga por dónde se ha ido, no la ruta calculada', async () => {
   const files = captureDownloads()
-  const menu = openMenuItem
+  const openHistory = () => openMenuItem(/Historial de viajes/)
+  const closeHistory = () => fireEvent.click(screen.getByRole('button', { name: 'Cerrar historial' }))
+  const downloadCurrent = () => fireEvent.click(screen.getByRole('button', { name: 'Descargar viaje actual' }))
   const closeTool = () => fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
   const latitudes = () => [...files.at(-1)!.matchAll(/lat="([^"]+)"/g)].map(([, latitude]) => Number(latitude))
 
@@ -234,27 +236,28 @@ test('el GPX descarga por dónde se ha ido, no la ruta calculada', async () => {
   await wait(100)
   fireEvent.click(screen.getByRole('button', { name: 'Probar demo' }))
   await wait(5_000)
-  menu(/Descargar recorrido GPX/)
-  expect(files).toEqual([])
-  expect(screen.getByRole('dialog').textContent).toContain('la demo no se graba')
-  closeTool()
+  openHistory()
+  expect(screen.queryByRole('button', { name: 'Descargar viaje actual' })).toBeNull()
+  expect(screen.getByRole('dialog').textContent).toContain('La demo no se graba')
+  closeHistory()
 
   fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
   osrmCalls = 0
   await driveOffRoute(0, 40)
   expect(osrmCalls).toBeGreaterThan(0)
-  menu(/Grabar ruta.*Grabando/)
-  closeTool()
-  menu(/Descargar recorrido GPX/)
+  openMenuItem(/Historial de viajes.*Grabando/)
+  downloadCurrent()
   expect(files).toHaveLength(1)
   expect(latitudes()).toHaveLength(40)
   expect(new Set(latitudes())).toEqual(new Set([36.23]))
   expect(files[0].match(/<trkseg>/g)).toHaveLength(1)
   closeTool()
+  closeHistory()
 
   fireEvent.click(screen.getByRole('button', { name: 'Reiniciar recorrido' }))
   await driveOffRoute(40, 50)
-  menu(/Descargar recorrido GPX/)
+  openHistory()
+  downloadCurrent()
   expect(latitudes()).toHaveLength(10)
 })
 
@@ -270,9 +273,9 @@ test('el recorrido sobrevive a cerrar la app y sigue donde estaba', async () => 
 
   render(<App />)
   await wait(100)
-  openMenuItem(/Grabar ruta.*En pausa/)
+  openMenuItem(/Historial de viajes.*En pausa/)
   expect(screen.getByRole('dialog').textContent).toContain('Hay 0,7 km guardados en esta tablet desde el')
-  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar historial' }))
   fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
   expect(tripKm()).toBeCloseTo(.7, 1)
   await driveOffRoute(100, 131)
@@ -291,12 +294,13 @@ test('avisa si la tablet no deja guardar y no falla con datos dañados', async (
   localStorage.setItem('cockpit_active_trip', '{"tripM":5000,"track":[[["x"]]]}')
   render(<App />)
   await wait(100)
-  openMenuItem(/Grabar ruta.*Parada/)
-  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  openMenuItem(/Historial de viajes/)
+  expect(screen.getByRole('dialog').textContent).toContain('Sin empezar')
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar historial' }))
   const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('QuotaExceededError') })
   fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
   await driveOffRoute(0, 15)
-  openMenuItem(/Grabar ruta.*Sin guardar/)
+  openMenuItem(/Historial de viajes.*Sin guardar/)
   expect(screen.getByRole('dialog').textContent).toContain('no deja guardarlos')
   full.mockRestore()
 })
@@ -366,6 +370,8 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
   await driveOffRoute(0, 41)
   fireEvent.click(screen.getByRole('button', { name: 'Reiniciar recorrido' }))
   openMenuItem(/Copia de seguridad/)
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar una copia' }))
+  expect(screen.getByRole('status').textContent).toContain('Copia enviada')
   first.unmount()
   localStorage.clear()
 
@@ -373,7 +379,8 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
   await wait(100)
   const theme = () => document.querySelector('main')!.dataset.theme
   expect(theme()).toBe('dark')
-  openMenuItem(/Restaurar copia/)
+  openMenuItem(/Copia de seguridad/)
+  fireEvent.click(screen.getByRole('button', { name: 'Restaurar una copia' }))
   await choose('foto.json', '{"a":1}')
   expect(screen.getByRole('alert').textContent).toContain('«foto.json» no es una copia de esta app')
   await choose('cockpit-backup.json', files[0])
@@ -387,4 +394,162 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
   fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
   openMenuItem(/Historial de viajes/)
   expect(screen.getByText('1 viaje · 0,7 km en total')).toBeTruthy()
+})
+
+const captureSpeech = () => {
+  const spoken: string[] = []
+  vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; constructor(text: string) { this.text = text } })
+  vi.stubGlobal('speechSynthesis', { speak: ({ text }: { text: string }) => { spoken.push(text) }, cancel: () => undefined, getVoices: () => [] })
+  return spoken
+}
+const write = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const dialogText = () => screen.getByRole('dialog').textContent
+
+test('el menú tiene 14 opciones y ninguna es solo un aviso', async () => {
+  render(<App />)
+  await wait(100)
+  const items = () => [...document.querySelectorAll<HTMLButtonElement>('.cockpit-side-menu__item')]
+  fireEvent.click(screen.getByLabelText('Abrir menú'))
+  const names = items().map((item) => item.querySelector('strong')!.textContent!)
+  expect(names).toHaveLength(14)
+  const immediate = ['Tema', 'Pantalla completa', 'Modo HUD']
+  for (const [index, name] of names.entries()) {
+    if (immediate.includes(name)) continue
+    if (!items().length) fireEvent.click(screen.getByLabelText('Abrir menú'))
+    fireEvent.click(items()[index])
+    // Algo más que el botón de cerrar: un campo, una acción o una lista.
+    const controls = [...screen.getByRole('dialog').querySelectorAll('button, input, select, a')].filter((control) => !/^Cerrar/.test(control.getAttribute('aria-label') ?? control.textContent ?? ''))
+    // Estos tres muestran datos (paradas, viajes y posición), que ya comprueban otras pruebas.
+    if (!['Comer en ruta', 'Historial de viajes', 'Emergencia (SOS)'].includes(name)) expect(controls.length, name).toBeGreaterThan(0)
+    fireEvent.mouseDown(document.querySelector('.cockpit-dialog-layer')!)
+    expect(screen.queryByRole('dialog'), name).toBeNull()
+  }
+})
+
+test('sin voz no dice nada y el ajuste se recuerda', async () => {
+  const spoken = captureSpeech()
+  const first = render(<App />)
+  await wait(100)
+  openMenuItem(/^Ajustes/)
+  const voice = () => screen.getByRole('switch', { name: /^Voz/ })
+  expect(voice().getAttribute('aria-checked')).toBe('true')
+  fireEvent.click(voice())
+  first.unmount()
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(...FALLBACK_ROUTE[0] as [number, number])
+  await wait(1_000)
+  expect(spoken).toEqual([])
+  openMenuItem(/^Ajustes.*Sin voz/)
+  fireEvent.click(voice())
+  expect(spoken).toHaveLength(1)
+})
+
+test('el aviso de velocidad viene apagado, avisa una vez y pone el reloj en rojo', async () => {
+  const spoken = captureSpeech()
+  const warnings = () => spoken.filter((text) => text.startsWith('Has pasado'))
+  const red = () => document.querySelector('.cockpit-gauge--speed')!.classList.contains('cockpit-gauge--red')
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(-5.40, 36.23)
+  expect(warnings()).toEqual([])
+  expect(red()).toBe(false)
+  openMenuItem(/^Ajustes/)
+  fireEvent.click(screen.getByRole('switch', { name: /Aviso de velocidad/ }))
+  expect(warnings()).toEqual([])
+  for (let step = 0; step < 14; step += 1) fireEvent.click(screen.getByRole('button', { name: 'Bajar 5 km/h' }))
+  // Va a 54 km/h y el aviso está en 50.
+  expect(JSON.parse(localStorage.getItem('cockpit_settings')!).speedWarningKph).toBe(50)
+  expect(red()).toBe(true)
+  await sendFix(-5.3998, 36.23)
+  await sendFix(-5.3996, 36.23)
+  expect(warnings()).toEqual(['Has pasado de 50 kilómetros por hora'])
+})
+
+test('dos llenos dan el consumo real, también en el panel del viaje', async () => {
+  render(<App />)
+  await wait(100)
+  const add = (liters: string, price: string, km: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Añadir repostaje' }))
+    write('Litros', liters)
+    write('Total pagado (€)', price)
+    write('Kilómetros del cuadro', km)
+    fireEvent.click(screen.getByRole('button', { name: 'Guardar repostaje' }))
+  }
+  openMenuItem(/^Repostajes/)
+  add('40', '60', '45.000')
+  expect(dialogText()).toContain('hacen falta dos repostajes')
+  await wait(1_000)
+  add('30', '45', '44900')
+  expect(screen.getByRole('alert').textContent).toContain('45.000')
+  write('Kilómetros del cuadro', '45500')
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar repostaje' }))
+  expect(dialogText()).toContain('6,0 l/100 km')
+  expect(dialogText()).toContain('105,00 €')
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  fireEvent.click(screen.getByRole('tab', { name: 'Viaje' }))
+  expect(screen.getByText('Gasto medio').nextElementSibling!.textContent).toBe('6,0 l/100')
+
+  openMenuItem(/^Repostajes/)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Borrar' })[0])
+  fireEvent.click(screen.getByRole('button', { name: 'Sí, borrar este repostaje' }))
+  expect(JSON.parse(localStorage.getItem('cockpit_refuels')!)).toHaveLength(1)
+  expect(screen.getByText('Gasto medio').nextElementSibling!.textContent).toBe('–')
+})
+
+test('el mantenimiento pasado se ve en la pantalla principal', async () => {
+  render(<App />)
+  await wait(100)
+  expect(document.querySelector('.cockpit-alert')).toBeNull()
+  openMenuItem(/^Mantenimiento/)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Apuntar cuándo toca' })[0])
+  write('Vence el día', '2020-01-15')
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+  expect(dialogText()).toContain('Pasado')
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  const alert = document.querySelector('.cockpit-alert')!
+  expect(alert.textContent).toMatch(/^ITV Pasó hace/)
+  fireEvent.click(alert)
+  fireEvent.click(screen.getByRole('button', { name: 'Cambiar' }))
+  write('Vence el día', '')
+  fireEvent.click(screen.getByRole('button', { name: 'Guardar' }))
+  expect(document.querySelector('.cockpit-alert')).toBeNull()
+})
+
+test('las gasolineras salen por precio desde la posición real y se puede ir a una', async () => {
+  const routes = fetch
+  let online = false
+  const asked: string[] = []
+  const station = (id: string, name: string, price: string, latitude: string) => ({ IDEESS: id, Rótulo: name, Dirección: 'CALLE REAL', Municipio: 'San Roque', Latitud: latitude, 'Longitud (WGS84)': '-5,400', Horario: 'L-D: 24H', PrecioProducto: price, 'Tipo Venta': 'P' })
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (!String(url).includes('serviciosmin')) return routes(url, options)
+    asked.push(String(url))
+    if (!online) throw new TypeError('sin red')
+    const list = String(url).includes('/11/') ? [station('1', 'CARA', '1,549', '36,231'), station('2', 'BARATA', '1,327', '36,260'), station('3', 'LEJOS', '1,100', '36,700')] : []
+    return new Response(JSON.stringify({ Fecha: '29/12/2026 22:39:42', ResultadoConsulta: 'OK', ListaEESSPrecio: list }))
+  }))
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'Combustible' }))
+  expect(dialogText()).toContain('Buscando tu posición')
+  expect(asked).toEqual([])
+  await sendFix(-5.40, 36.23)
+  await wait(100)
+  expect(screen.getByRole('alert').textContent).toContain('No se han podido consultar')
+  online = true
+  fireEvent.click(screen.getByRole('button', { name: 'Volver a intentarlo' }))
+  await wait(100)
+  const names = () => [...document.querySelectorAll('.cockpit-list article strong')].map(({ textContent }) => textContent)
+  expect(names()).toEqual(['BARATA', 'CARA'])
+  expect(dialogText()).toContain('0,222 € por litro: 8,88 € en 40 litros')
+  fireEvent.click(screen.getByRole('button', { name: 'Más cerca' }))
+  expect(names()).toEqual(['CARA', 'BARATA'])
+  expect(asked.join(' ')).not.toMatch(/36[.,]23|5[.,]4/)
+  fireEvent.click(screen.getAllByRole('button', { name: 'Ir aquí' })[1])
+  await wait(100)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(screen.getAllByText('Ubicación actual → BARATA').length).toBeGreaterThan(0)
 })

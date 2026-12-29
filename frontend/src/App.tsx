@@ -7,6 +7,7 @@ import type { CockpitTab } from './components/cockpit.types'
 import { RoutePlanner, type DemoLocation } from './components/RoutePlanner'
 import { FoodStopsDialog } from './components/FoodStopsDialog'
 import { EmergencyDialog } from './components/EmergencyDialog'
+import { ParkingDialog } from './components/ParkingDialog'
 import { CockpitMap } from './features/map/CockpitMap'
 import { LA_LINEA, SAN_ROQUE } from './features/demo/constants'
 import { createFallbackRoute, distanceBetween, fetchDemoRoute } from './features/map/route'
@@ -14,7 +15,7 @@ import { rerouteWaitMs } from './features/map/reroute'
 import type { Coordinate } from './features/map/types'
 import { useDemoDrive } from './features/map/useDemoDrive'
 import { useRealDrive } from './features/map/useRealDrive'
-import { getGuidancePresentation, getNavigationInstruction, getVoiceGuidance, shouldAnnounceGuidance, type VoiceGuidance } from './features/map/navigation'
+import { getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance, type VoiceGuidance } from './features/map/navigation'
 import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
@@ -32,6 +33,7 @@ function App() {
   const [routePlannerOpen, setRoutePlannerOpen] = useState(false)
   const [foodDialogOpen, setFoodDialogOpen] = useState(false)
   const [emergencyOpen, setEmergencyOpen] = useState(false)
+  const [parkingOpen, setParkingOpen] = useState(false)
   const [driveMode, setDriveMode] = useState<'demo' | 'real'>('demo')
   const demo = useDemoDrive({ route, autoPlay: false })
   const real = useRealDrive({ route, enabled: driveMode === 'real' })
@@ -43,7 +45,7 @@ function App() {
   const [wakeWanted, setWakeWanted] = useState(() => localStorage.getItem('cockpit_wake') !== '0')
   const [hudMode, setHudMode] = useState(false)
   const routeRequestRef = useRef<AbortController | null>(null)
-  const maxSpeedRef = useRef(0)
+  const maxSpeedRef = useRef({ demo: 0, real: 0 })
   const spokenManeuversRef = useRef(new Map<string, VoiceGuidance['stage']>())
   const spokenMunicipalityRef = useRef('')
   const lastRerouteRef = useRef(0)
@@ -78,10 +80,10 @@ function App() {
   const telemetryMode = driveMode === 'demo' ? 'demo' : obd.connected ? 'obd' : 'gps'
   const speed = driveMode === 'real' && obd.data.speedKph !== undefined ? obd.data.speedKph : drive.telemetry.speedKph
   const rpm = driveMode === 'demo' ? speed ? 850 + speed * 31 : 0 : obd.data.rpm ?? 0
-  maxSpeedRef.current = Math.max(maxSpeedRef.current, speed)
+  maxSpeedRef.current[driveMode] = Math.max(maxSpeedRef.current[driveMode], speed)
   const remainingKm = Math.max(0, (route.distanceM - drive.telemetry.distanceM) / 1000)
   const durationMinutes = Math.max(0, Math.round(drive.telemetry.elapsedS / 60))
-  const tripKm = drive.telemetry.distanceM / 1000
+  const tripKm = (driveMode === 'real' ? real.tripM : drive.telemetry.distanceM) / 1000
   const averageKmh = drive.telemetry.elapsedS > 1 ? tripKm / (drive.telemetry.elapsedS / 3600) : 0
   const averageConsumption = 6.2
   const consumedLiters = tripKm * averageConsumption / 100
@@ -97,8 +99,20 @@ function App() {
   const estimatedGear = speed < 2 ? 'N' : speed < 18 ? '1ª' : speed < 32 ? '2ª' : speed < 48 ? '3ª' : speed < 68 ? '4ª' : speed < 88 ? '5ª' : '6ª'
   const navigation = getNavigationInstruction(route, drive.telemetry.distanceM, routeLabels.to)
   const guidance = getGuidancePresentation(navigation, drive.telemetry.roadName, routeLabels.to)
-  const remainingSeconds = route.durationS * remainingKm * 1000 / Math.max(1, route.distanceM)
-  const arrivalTime = new Date(clock.getTime() + remainingSeconds * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+  const remainingSeconds = getRemainingSeconds(route, drive.telemetry.distanceM)
+  // Sin saber en qué punto de la ruta está el coche no se puede dar ni la llegada ni indicaciones de giro.
+  const onRoute = driveMode === 'demo' || (real.hasFix && !real.offRoute)
+  const guidanceNotice = onRoute ? undefined
+    : real.offRoute ? { title: 'Fuera de ruta', detail: rerouting ? 'Recalculando ruta…' : rerouteFailed ? 'No se pudo recalcular, reintentando' : 'Se recalculará enseguida' }
+    : { title: 'Esperando señal GPS', detail: 'La guía empezará al tener tu posición' }
+  const arrivalTime = remainingSeconds === null || !onRoute
+    ? '–'
+    : new Date(clock.getTime() + remainingSeconds * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
+  const headerStatus = driveMode === 'demo' ? { label: 'Modo demo', connected: false }
+    : obd.connected ? { label: 'Vehículo conectado', connected: true }
+    : real.error ? { label: 'Sin GPS', connected: false }
+    : real.hasFix ? { label: 'GPS activo · sin OBD', connected: true }
+    : { label: 'Buscando GPS…', connected: false }
 
   useEffect(() => {
     spokenManeuversRef.current.clear()
@@ -110,7 +124,7 @@ function App() {
   }, [real.gpsCoordinate])
 
   useEffect(() => {
-    if (!drive.telemetry.isPlaying || !navigation.maneuver) return
+    if (!drive.telemetry.isPlaying || !onRoute || !navigation.maneuver) return
     const maneuverId = `${Math.round(navigation.maneuver.distanceM)}-${navigation.maneuver.type}`
     const voice = getVoiceGuidance(navigation, drive.telemetry.roadName, speed)
     if (!voice || !shouldAnnounceGuidance(spokenManeuversRef.current.get(maneuverId), voice.stage)) return
@@ -119,7 +133,7 @@ function App() {
       spokenManeuversRef.current.set(maneuverId, voice.stage)
       lastNavigationSpeechRef.current = Date.now()
     }
-  }, [drive.telemetry.isPlaying, drive.telemetry.roadName, navigation, speed, speak])
+  }, [drive.telemetry.isPlaying, drive.telemetry.roadName, navigation, onRoute, speed, speak])
 
   useEffect(() => {
     if (!drive.telemetry.isPlaying) stopSpeaking()
@@ -184,7 +198,7 @@ function App() {
     }
   }, [destination, driveMode, real.offRoute, real.offRouteSinceMs])
   const resetTrip = () => {
-    maxSpeedRef.current = 0
+    maxSpeedRef.current[driveMode] = 0
     spokenManeuversRef.current.clear()
     stopSpeaking()
     lastNavigationSpeechRef.current = 0
@@ -203,11 +217,12 @@ function App() {
     lastRerouteCoordinateRef.current = null
     const controller = new AbortController()
     routeRequestRef.current = controller
-    demo.reset()
-    real.reset()
     setRouteReady(false)
     try {
       const nextRoute = await fetchDemoRoute(from.coordinate, to.coordinate, controller.signal)
+      // Solo si hay ruta nueva: un fallo de red no debe tocar el viaje en curso.
+      demo.reset()
+      maxSpeedRef.current.demo = 0
       if (driveMode === 'real') real.play()
       setRoute(nextRoute)
       setDestination(to)
@@ -266,11 +281,6 @@ function App() {
       else await document.documentElement.requestFullscreen()
     } catch { showTool('Pantalla completa', 'Este navegador no permitió activar la pantalla completa.') }
   }
-  const saveParking = () => {
-    const [longitude, latitude] = drive.telemetry.coordinate
-    localStorage.setItem('cockpit_parking', JSON.stringify({ id: `parking-${Date.now()}`, parkedAt: Date.now(), location: { latitude, longitude, timestamp: Date.now() } }))
-    showTool('¿Dónde aparqué?', `Posición guardada: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}.`)
-  }
   // Refleja si el bloqueo está concedido de verdad, no solo si se ha pedido.
   const wakeLabel = !wakeWanted ? 'Desactivada' : wakeLock.active ? 'Activada' : wakeLock.supported ? 'No concedida' : 'No compatible'
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
@@ -291,7 +301,7 @@ function App() {
       { id: 'food-route', label: 'Comer en ruta', subtitle: routeContext.foodLoading ? 'Buscando lugares reales…' : `${foodStopsAhead.length} opciones próximas`, icon: '🍴', onSelect: () => setFoodDialogOpen(true) },
       { id: 'history', label: 'Historial de viajes', subtitle: 'Trayectos guardados y total', icon: '↶', onSelect: () => setTab('trip') },
       { id: 'radars', label: 'Radares', subtitle: 'Avisos mediante GPS', icon: '⌖', onSelect: () => showTool('Radares', 'El servicio de radares está preparado para conectarse al bloque de navegación.') },
-      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Guardar la posición del coche', icon: 'P', onSelect: saveParking },
+      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Ver o guardar la posición del coche', icon: 'P', onSelect: () => setParkingOpen(true) },
       { id: 'prices', label: 'Precios de gasolineras', subtitle: 'Combustibles cercanos', icon: '⛽', onSelect: () => showTool('Precios de gasolineras', 'El servicio de precios queda identificado para conectarlo al servidor FastAPI.') },
       { id: 'refuels', label: 'Repostajes', subtitle: 'Consumo y gasto mensual', icon: '◒', onSelect: () => showTool('Repostajes', 'No hay repostajes guardados todavía.') },
       { id: 'gpx', label: 'Grabar ruta', subtitle: 'Registro del recorrido actual', icon: '●', state: drive.telemetry.isPlaying ? 'Grabando' : 'Parada', onSelect: () => showTool('Grabar ruta', drive.telemetry.isPlaying ? 'El recorrido actual se está registrando.' : `Inicia el modo ${driveMode === 'demo' ? 'demo' : 'GPS real'} para comenzar el registro.`) },
@@ -310,7 +320,7 @@ function App() {
 
   return (
     <main className={hudMode ? 'cockpit-shell cockpit-shell--hud' : 'cockpit-shell'} data-theme={theme}>
-      <Header time={clock} title="MI DACIA" profileName="Sandero Stepway" onMenuClick={() => setMenuOpen(true)} />
+      <Header time={clock} title="MI DACIA" profileName="Sandero Stepway" connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)} />
       <section className="cockpit-main">
         <aside className="cockpit-left-rail">
           <div className="cockpit-drive-mode" role="group" aria-label="Modo de conducción">
@@ -334,23 +344,24 @@ function App() {
           <button className="cockpit-reset-button" type="button" onClick={resetTrip}>Reiniciar recorrido</button>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} municipality={routeContext.municipality} />
-          <DriveHud instruction={guidance.instruction} distanceLabel={navigation.distanceLabel} arrow={guidance.arrow} roadName={guidance.roadName} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={Number(remainingKm.toFixed(1))} heading={`${Math.round(drive.telemetry.bearingDeg)}°`} />
+          <CockpitMap mode={driveMode} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} municipality={routeContext.municipality} />
+          <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={navigation.distanceLabel} arrow={guidance.arrow} roadName={guidance.roadName} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={Number(remainingKm.toFixed(1))} heading={`${Math.round(drive.telemetry.bearingDeg)}°`} />
         </section>
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />
           <div className="cockpit-tab-content" id={`cockpit-panel-${tab}`} role="tabpanel" aria-labelledby={`cockpit-tab-${tab}`}>
             {tab === 'drive' && <VehicleStatus dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={Math.round(fuelPercent / 100 * 675)} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} speedKmh={speed} rpm={driveMode === 'demo' ? rpm : obd.data.rpm} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} />}
-            {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: maxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : 0, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? real.altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
+            {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: maxSpeedRef.current[driveMode], consumptionL100Km: driveMode === 'demo' ? averageConsumption : 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : 0, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? real.altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
             {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} rpm={driveMode === 'demo' ? rpm : obd.data.rpm} speedKmh={speed} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
           </div>
           <StatusStrip items={[{ id: 'gps', label: 'GPS', value: driveMode === 'demo' ? 'Demo' : real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: '⌖' }, { id: 'range', label: 'Autonomía', value: driveMode === 'demo' ? '486 km' : obd.connected && obd.data.fuelPercent !== undefined ? `${Math.round(obd.data.fuelPercent / 100 * 675)} km` : 'Sin dato', icon: '◒' }, { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : obd.connected ? 'Conectado' : obd.supported ? 'Disponible' : 'No compatible', icon: '⌁' }]} />
-          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: '↗', active: true, onClick: () => setRoutePlannerOpen(true) }, { id: 'fuel', label: 'Combustible', icon: '◒', onClick: () => setTab('drive') }, { id: 'parking', label: 'Aparcar', icon: 'P', onClick: saveParking }, { id: 'food', label: 'Comer', icon: '🍴', onClick: () => setFoodDialogOpen(true) }]} />
+          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: '↗', active: true, onClick: () => setRoutePlannerOpen(true) }, { id: 'fuel', label: 'Combustible', icon: '◒', onClick: () => setTab('drive') }, { id: 'parking', label: 'Aparcar', icon: 'P', onClick: () => setParkingOpen(true) }, { id: 'food', label: 'Comer', icon: '🍴', onClick: () => setFoodDialogOpen(true) }]} />
         </aside>
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
       {routePlannerOpen && <RoutePlanner fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} onClose={() => setRoutePlannerOpen(false)} onApply={chooseDemoRoute} />}
       {foodDialogOpen && <FoodStopsDialog stops={foodStopsAhead} currentDistanceM={drive.telemetry.distanceM} loading={routeContext.foodLoading} error={routeContext.foodError} onClose={() => setFoodDialogOpen(false)} />}
+      {parkingOpen && <ParkingDialog lastKnown={real.lastFix} onClose={() => setParkingOpen(false)} />}
       {emergencyOpen && <EmergencyDialog lastKnown={real.lastFix} onClose={() => setEmergencyOpen(false)} />}
       {tool && <ToolDialog title={tool.title} text={tool.text} onClose={() => setTool(null)} />}
     </main>

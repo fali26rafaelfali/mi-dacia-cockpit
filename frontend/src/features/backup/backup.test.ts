@@ -110,3 +110,26 @@ test('si no cabe deja la tablet como estaba', () => {
   expect(applyRestore(plan.writes)).toBe(false)
   expect(createBackup()).toEqual(before)
 })
+
+const place = (label: string, longitude: number, at: number) => ({ label, coordinate: [longitude, 36.2], at })
+
+test('recupera Casa, Trabajo y los últimos destinos sin pisar lo más nuevo', () => {
+  store('cockpit_places', { home: place('Casa de la copia', -5.1, 5), work: place('Oficina', -5.2, 5), recent: [place('Taller', -5.3, 5), place('Playa', -5.4, 4)] })
+  const backup = parseBackup(JSON.stringify(createBackup()))!
+  const before = createBackup()
+  localStorage.clear()
+  applyRestore(planRestore(backup).writes)
+  expect(createBackup()).toEqual(before)
+  expect(planRestore(backup).writes).toEqual([])
+
+  store('cockpit_places', { home: place('Casa nueva', -5.6, 9), work: place('Oficina vieja', -5.7, 1), recent: [place('Playa', -5.4, 8)] })
+  const plan = planRestore(backup)
+  expect(plan.places.home).toBeNull()
+  expect(plan.places.work).toMatchObject({ label: 'Oficina' })
+  expect(plan.places.replaced).toMatchObject([{ label: 'Oficina vieja' }])
+  expect(plan.places.recent.map(({ label }) => label)).toEqual(['Taller'])
+  expect(plan.otherKeys).toEqual([])
+  applyRestore(plan.writes)
+  expect(stored('cockpit_places')).toMatchObject({ home: { label: 'Casa nueva' }, work: { label: 'Oficina' }, recent: [{ label: 'Playa' }, { label: 'Taller' }] })
+  expect(planRestore({ cockpit_places: '{"home":{"label":"rota"}}' }).writes).toEqual([])
+})

@@ -1,12 +1,13 @@
-import { cockpitStorage, isActiveTrip, isArchivedTrip, parseMaintenance, parseOldRefuels, parseRefuels, parseSettings, STORAGE_KEYS } from '../../core/storage'
-import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, Parking, Refuel } from '../../core/types'
+import { cockpitStorage, isActiveTrip, isArchivedTrip, parseMaintenance, parseOldRefuels, parsePlaces, parseRefuels, parseSettings, STORAGE_KEYS } from '../../core/storage'
+import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, Parking, Refuel, SavedPlace } from '../../core/types'
 import { toArchivedTrip } from '../map/tripHistory'
+import { mergePlaces } from '../places/places'
 
 const PREFIX = 'cockpit_'
 const THEME_KEY = 'cockpit_theme'
 const WAKE_KEY = 'cockpit_wake'
 const MERGED_KEYS: string[] = [
-  STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, THEME_KEY, WAKE_KEY,
+  STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, STORAGE_KEYS.places, THEME_KEY, WAKE_KEY,
 ]
 const SHOWN_SETTINGS = ['voiceEnabled', 'fuelType', 'speedWarningKph'] as const
 
@@ -25,6 +26,8 @@ export interface RestorePlan {
   refuels: Refuel[]
   /** Solo si el de la copia es más reciente que el de la tablet. */
   maintenance: Maintenance | null
+  /** Casa y Trabajo solo si se guardaron más tarde que los de la tablet; de los demás destinos, los que faltan. */
+  places: { home: SavedPlace | null; work: SavedPlace | null; recent: SavedPlace[]; replaced: SavedPlace[] }
   /** Solo si cambia la voz, el combustible o el aviso de velocidad. */
   settings: CockpitSettings | null
   /** Datos que la app actual no usa, como los de la versión antigua. */
@@ -97,6 +100,14 @@ export function planRestore(backup: Backup): RestorePlan {
   const refuels = savedRefuels.filter(({ id }) => !refuelsNow.some((refuel) => refuel.id === id))
   const savedMaintenance = parseMaintenance(parseJson(backup[STORAGE_KEYS.maintenance]))
   const maintenance = savedMaintenance && savedMaintenance.updatedAt > cockpitStorage.loadMaintenance().updatedAt ? savedMaintenance : null
+  const placesNow = cockpitStorage.loadPlaces()
+  const nextPlaces = mergePlaces(placesNow, parsePlaces(parseJson(backup[STORAGE_KEYS.places])))
+  const [home, work] = (['home', 'work'] as const).map((kind) => nextPlaces[kind] === placesNow[kind] ? null : nextPlaces[kind])
+  const places = {
+    home, work,
+    recent: nextPlaces.recent.filter((place) => !placesNow.recent.includes(place)),
+    replaced: [home && placesNow.home, work && placesNow.work].filter((place) => place !== null),
+  }
   const savedSettings = parseJson(backup[STORAGE_KEYS.settings])
   const settingsNow = cockpitStorage.loadSettings()
   // Los ajustes de la versión antigua tienen otros nombres: no dicen nada de los de ahora.
@@ -112,10 +123,11 @@ export function planRestore(backup: Backup): RestorePlan {
   if (wake !== null) writes.push([WAKE_KEY, savedWake])
   if (refuels.length) writes.push([STORAGE_KEYS.refuels, JSON.stringify([...refuelsNow, ...refuels])])
   if (maintenance) writes.push([STORAGE_KEYS.maintenance, JSON.stringify(maintenance)])
+  if (home || work || places.recent.length) writes.push([STORAGE_KEYS.places, JSON.stringify(nextPlaces)])
   if (settings) writes.push([STORAGE_KEYS.settings, JSON.stringify(settings)])
   for (const key of otherKeys) writes.push([key, backup[key]])
 
-  return { trips, alreadyHere: candidates.length - trips.length, damaged: listed.length - listed.filter(isArchivedTrip).length, parking, theme, wake, refuels, maintenance, settings, otherKeys, writes }
+  return { trips, alreadyHere: candidates.length - trips.length, damaged: listed.length - listed.filter(isArchivedTrip).length, parking, theme, wake, refuels, maintenance, places, settings, otherKeys, writes }
 }
 
 /** Todo o nada: si algo no cabe, deja la tablet como estaba y devuelve false. */

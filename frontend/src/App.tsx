@@ -3,6 +3,7 @@ import { Speedometer, Tachometer } from './components/Gauges'
 import { Header, QuickActions, SideMenu, Tabs, ToolDialog } from './components/Navigation'
 import type { SideMenuSection } from './components/Navigation'
 import { DriveHud, EnginePanel, StatusStrip, TripPanel, VehicleStatus } from './components/Panels'
+import { Icon, type IconName } from './components/Icon'
 import type { CockpitTab } from './components/cockpit.types'
 import { RoutePlanner, type DemoLocation } from './components/RoutePlanner'
 import { FoodStopsDialog } from './components/FoodStopsDialog'
@@ -26,6 +27,7 @@ import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
 import { useObd } from './hooks/useObd'
+import { useResolvedTheme } from './hooks/useResolvedTheme'
 import { useWakeLock } from './hooks/useWakeLock'
 import './App.css'
 
@@ -48,8 +50,9 @@ function App() {
   const drive = driveMode === 'demo' ? demo : real
   const [tab, setTab] = useState<CockpitTab>('drive')
   const [menuOpen, setMenuOpen] = useState(false)
-  const [tool, setTool] = useState<{ title: string; text: string } | null>(null)
+  const [tool, setTool] = useState<{ title: string; text: string; icon?: IconName } | null>(null)
   const [theme, setTheme] = useState(() => localStorage.getItem('cockpit_theme') ?? 'dark')
+  const resolvedTheme = useResolvedTheme(theme)
   const [wakeWanted, setWakeWanted] = useState(() => localStorage.getItem('cockpit_wake') !== '0')
   const [hudMode, setHudMode] = useState(false)
   const routeRequestRef = useRef<AbortController | null>(null)
@@ -87,7 +90,7 @@ function App() {
 
   const telemetryMode = driveMode === 'demo' ? 'demo' : obd.connected ? 'obd' : 'gps'
   const speed = driveMode === 'real' && obd.data.speedKph !== undefined ? obd.data.speedKph : drive.telemetry.speedKph
-  const rpm = driveMode === 'demo' ? speed ? 850 + speed * 31 : 0 : obd.data.rpm ?? 0
+  const rpm = driveMode === 'demo' ? speed ? 850 + speed * 31 : 0 : telemetryMode === 'obd' ? obd.data.rpm : undefined
   if (driveMode === 'demo') demoMaxSpeedRef.current = Math.max(demoMaxSpeedRef.current, speed)
   const remainingKm = Math.max(0, (route.distanceM - drive.telemetry.distanceM) / 1000)
   const durationMinutes = Math.max(0, Math.round(drive.telemetry.elapsedS / 60))
@@ -113,6 +116,8 @@ function App() {
   const guidanceNotice = onRoute ? undefined
     : real.offRoute ? { title: 'Fuera de ruta', detail: rerouting ? 'Recalculando ruta…' : rerouteFailed ? 'No se pudo recalcular, reintentando' : 'Se recalculará enseguida' }
     : { title: 'Esperando señal GPS', detail: 'La guía empezará al tener tu posición' }
+  const distanceLabel = !navigation.maneuver ? 'Fin de la ruta' : `${guidance.approachingTurn ? 'En' : 'Durante'} ${navigation.distanceLabel}`
+  const rangeKm = Math.round(fuelPercent / 100 * 675)
   const arrivalTime = remainingSeconds === null || !onRoute
     ? '–'
     : new Date(clock.getTime() + remainingSeconds * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
@@ -148,7 +153,7 @@ function App() {
   }, [drive.telemetry.isPlaying, stopSpeaking])
 
   useEffect(() => {
-    const locality = routeContext.municipality.trim()
+    const locality = (routeContext.municipality ?? '').trim()
     if (!drive.telemetry.isPlaying || !locality || navigation.distanceM <= Math.max(350, speed / 3.6 * 25) || Date.now() - lastNavigationSpeechRef.current < 12_000 || spokenMunicipalityRef.current === locality) return
     if (speak(`Circulas por ${locality}`, false)) spokenMunicipalityRef.current = locality
   }, [drive.telemetry.isPlaying, navigation.distanceM, routeContext.municipality, speed, speak])
@@ -249,8 +254,8 @@ function App() {
     }
   }
 
-  const showTool = (title: string, text: string) => setTool({ title, text })
-  const obdTool = (title: string) => showTool(title, 'Conecta un adaptador Bluetooth OBD al vehículo para consultar datos reales. La demostración no crea códigos, VIN ni estados de avería inventados.')
+  const showTool = (title: string, text: string, icon?: IconName) => setTool({ title, text, icon })
+  const obdTool = (title: string) => showTool(title, 'Conecta un adaptador Bluetooth OBD al vehículo para consultar datos reales. La demostración no crea códigos, VIN ni estados de avería inventados.', 'plug')
   const download = (name: string, content: string, type: string) => {
     const url = URL.createObjectURL(new Blob([content], { type }))
     const anchor = document.createElement('a')
@@ -310,78 +315,82 @@ function App() {
   const wakeLabel = !wakeWanted ? 'Desactivada' : wakeLock.active ? 'Activada' : wakeLock.supported ? 'No concedida' : 'No compatible'
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
   const menuSections: SideMenuSection[] = [
-    { id: 'faults', label: 'Averías', items: [
-      { id: 'dtc', label: 'Ver averías', subtitle: 'Códigos de fallo guardados', icon: '⚠', onSelect: () => obdTool('Ver averías') },
-      { id: 'dtc-list', label: 'Lista de averías', subtitle: 'Buscar qué significa un código', icon: '⌕', onSelect: () => obdTool('Lista de averías') },
-      { id: 'mil', label: 'Estado del testigo', subtitle: 'Luz del motor', icon: '◉', onSelect: () => obdTool('Estado del testigo') },
-      { id: 'itv', label: 'Check pre-ITV', subtitle: 'Comprobación mediante OBD', icon: '✓', onSelect: () => obdTool('Check pre-ITV') },
-      { id: 'pending', label: 'Códigos pendientes', subtitle: 'Fallos en proceso y permanentes', icon: '◷', onSelect: () => obdTool('Códigos pendientes') },
-      { id: 'freeze', label: 'Datos congelados', subtitle: 'Sensores en el momento del fallo', icon: '❄', onSelect: () => obdTool('Datos congelados') },
-      { id: 'clear', label: 'Borrar averías', subtitle: 'Requiere conexión y confirmación', icon: '⌫', danger: true, onSelect: () => obdTool('Borrar averías') },
-      { id: 'vin', label: 'Ver VIN', subtitle: 'Número de bastidor', icon: '#', onSelect: () => obdTool('Ver VIN') },
-      { id: 'diag', label: 'Diagnóstico de datos', subtitle: 'Datos disponibles del vehículo', icon: '⌁', onSelect: () => { setTab('engine'); showTool('Diagnóstico', 'Panel del motor abierto. Conecta OBD para sustituir la demostración por datos reales.') } },
+    { id: 'faults', label: 'Averías', hint: 'Con adaptador OBD', items: [
+      { id: 'dtc', label: 'Ver averías', subtitle: 'Códigos de fallo guardados', icon: 'alert', onSelect: () => obdTool('Ver averías') },
+      { id: 'dtc-list', label: 'Lista de averías', subtitle: 'Buscar qué significa un código', icon: 'list', onSelect: () => obdTool('Lista de averías') },
+      { id: 'mil', label: 'Estado del testigo', subtitle: 'Luz del motor', icon: 'engine', onSelect: () => obdTool('Estado del testigo') },
+      { id: 'itv', label: 'Check pre-ITV', subtitle: 'Comprobación mediante OBD', icon: 'checklist', onSelect: () => obdTool('Check pre-ITV') },
+      { id: 'pending', label: 'Códigos pendientes', subtitle: 'Fallos en proceso y permanentes', icon: 'clock', onSelect: () => obdTool('Códigos pendientes') },
+      { id: 'freeze', label: 'Datos congelados', subtitle: 'Sensores en el momento del fallo', icon: 'snowflake', onSelect: () => obdTool('Datos congelados') },
+      { id: 'clear', label: 'Borrar averías', subtitle: 'Requiere conexión y confirmación', icon: 'eraser', danger: true, onSelect: () => obdTool('Borrar averías') },
+      { id: 'vin', label: 'Ver VIN', subtitle: 'Número de bastidor', icon: 'hash', onSelect: () => obdTool('Ver VIN') },
+      { id: 'diag', label: 'Diagnóstico de datos', subtitle: 'Datos disponibles del vehículo', icon: 'activity', onSelect: () => { setTab('engine'); showTool('Diagnóstico', 'Panel del motor abierto. Conecta OBD para sustituir la demostración por datos reales.') } },
     ] },
     { id: 'journey', label: 'Viaje y mapa', items: [
-      { id: 'route-demo', label: 'Elegir ruta demo', subtitle: `${routeLabels.from} → ${routeLabels.to}`, icon: '↗', onSelect: () => setRoutePlannerOpen(true) },
-      { id: 'food-route', label: 'Comer en ruta', subtitle: routeContext.foodLoading ? 'Buscando lugares reales…' : `${foodStopsAhead.length} opciones próximas`, icon: '🍴', onSelect: () => setFoodDialogOpen(true) },
-      { id: 'history', label: 'Historial de viajes', subtitle: 'Trayectos guardados y total', icon: '↶', onSelect: () => setHistoryOpen(true) },
-      { id: 'radars', label: 'Radares', subtitle: 'Avisos mediante GPS', icon: '⌖', onSelect: () => showTool('Radares', 'El servicio de radares está preparado para conectarse al bloque de navegación.') },
-      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Ver o guardar la posición del coche', icon: 'P', onSelect: () => setParkingOpen(true) },
-      { id: 'prices', label: 'Precios de gasolineras', subtitle: 'Combustibles cercanos', icon: '⛽', onSelect: () => showTool('Precios de gasolineras', 'El servicio de precios queda identificado para conectarlo al servidor FastAPI.') },
-      { id: 'refuels', label: 'Repostajes', subtitle: 'Consumo y gasto mensual', icon: '◒', onSelect: () => showTool('Repostajes', 'No hay repostajes guardados todavía.') },
-      { id: 'gpx', label: 'Grabar ruta', subtitle: 'Se graba sola con REAL GPS', icon: '●', state: recordingInfo.state, onSelect: () => showTool('Grabar ruta', recordingInfo.text) },
-      { id: 'gpx-download', label: 'Descargar recorrido GPX', subtitle: 'Por dónde has ido de verdad', icon: '↓', onSelect: downloadGpx },
+      { id: 'route-demo', label: 'Elegir ruta', subtitle: `${routeLabels.from} → ${routeLabels.to}`, icon: 'route', onSelect: () => setRoutePlannerOpen(true) },
+      { id: 'food-route', label: 'Comer en ruta', subtitle: routeContext.foodLoading ? 'Buscando lugares reales…' : `${foodStopsAhead.length} opciones próximas`, icon: 'food', onSelect: () => setFoodDialogOpen(true) },
+      { id: 'history', label: 'Historial de viajes', subtitle: 'Trayectos guardados y total', icon: 'history', onSelect: () => setHistoryOpen(true) },
+      { id: 'radars', label: 'Radares', subtitle: 'Avisos mediante GPS', icon: 'camera', onSelect: () => showTool('Radares', 'El servicio de radares está preparado para conectarse al bloque de navegación.') },
+      { id: 'parking', label: '¿Dónde aparqué?', subtitle: 'Ver o guardar la posición del coche', icon: 'parking', onSelect: () => setParkingOpen(true) },
+      { id: 'prices', label: 'Precios de gasolineras', subtitle: 'Combustibles cercanos', icon: 'fuel', onSelect: () => showTool('Precios de gasolineras', 'El servicio de precios queda identificado para conectarlo al servidor FastAPI.') },
+      { id: 'refuels', label: 'Repostajes', subtitle: 'Consumo y gasto mensual', icon: 'receipt', onSelect: () => showTool('Repostajes', 'No hay repostajes guardados todavía.') },
+      { id: 'gpx', label: 'Grabar ruta', subtitle: 'Se graba sola con REAL GPS', icon: 'record', state: recordingInfo.state, onSelect: () => showTool('Grabar ruta', recordingInfo.text) },
+      { id: 'gpx-download', label: 'Descargar recorrido GPX', subtitle: 'Por dónde has ido de verdad', icon: 'download', onSelect: downloadGpx },
     ] },
     { id: 'screen', label: 'Pantalla y sistema', items: [
-      { id: 'fullscreen', label: 'Pantalla completa', subtitle: 'Ocultar las barras del navegador', icon: '⛶', onSelect: () => { void toggleFullscreen() } },
-      { id: 'theme', label: 'Tema', subtitle: 'Claro, oscuro o automático', icon: '☼', state: themeLabel, onSelect: cycleTheme },
-      { id: 'wake', label: 'Pantalla siempre encendida', subtitle: 'Evitar el bloqueo de la tablet', icon: '◐', state: wakeLabel, onSelect: toggleWakeLock },
-      { id: 'settings', label: 'Ajustes', subtitle: 'Unidades, voz y límites', icon: '⚙', onSelect: () => showTool('Ajustes', `Tema: ${themeLabel}. Pantalla siempre encendida: ${wakeLabel.toLocaleLowerCase('es')}. Los ajustes permanecen guardados en esta tablet.`) },
-      { id: 'backup', label: 'Copia de seguridad', subtitle: 'Exportar los datos de la tablet', icon: '⇧', onSelect: exportBackup },
-      { id: 'restore', label: 'Restaurar copia', subtitle: 'Recuperar viajes y ajustes', icon: '⇩', onSelect: () => setRestoreOpen(true) },
-      { id: 'hud', label: 'Modo HUD', subtitle: 'Reflejar en el parabrisas', icon: '◇', state: hudMode ? 'Activado' : 'Normal', onSelect: () => setHudMode((active) => !active) },
-      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'SOS', danger: true, onSelect: () => setEmergencyOpen(true) },
+      { id: 'fullscreen', label: 'Pantalla completa', subtitle: 'Ocultar las barras del navegador', icon: 'fullscreen', onSelect: () => { void toggleFullscreen() } },
+      { id: 'theme', label: 'Tema', subtitle: 'Claro, oscuro o automático', icon: 'sun', state: themeLabel, onSelect: cycleTheme },
+      { id: 'wake', label: 'Pantalla siempre encendida', subtitle: 'Evitar el bloqueo', icon: 'screen', state: wakeLabel, onSelect: toggleWakeLock },
+      { id: 'settings', label: 'Ajustes', subtitle: 'Unidades, voz y límites', icon: 'sliders', onSelect: () => showTool('Ajustes', `Tema: ${themeLabel}. Pantalla siempre encendida: ${wakeLabel.toLocaleLowerCase('es')}. Los ajustes permanecen guardados en esta tablet.`) },
+      { id: 'backup', label: 'Copia de seguridad', subtitle: 'Exportar los datos de la tablet', icon: 'backup', onSelect: exportBackup },
+      { id: 'restore', label: 'Restaurar copia', subtitle: 'Recuperar viajes y ajustes', icon: 'restore', onSelect: () => setRestoreOpen(true) },
+      { id: 'hud', label: 'Modo HUD', subtitle: 'Reflejar en el parabrisas', icon: 'windshield', state: hudMode ? 'Activado' : 'Normal', onSelect: () => setHudMode((active) => !active) },
+      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'phone', danger: true, onSelect: () => setEmergencyOpen(true) },
     ] },
   ]
 
   return (
-    <main className={hudMode ? 'cockpit-shell cockpit-shell--hud' : 'cockpit-shell'} data-theme={theme}>
-      <Header time={clock} title="MI DACIA" profileName="Sandero Stepway" connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)} />
+    <main className={hudMode ? 'cockpit-shell cockpit-shell--hud' : 'cockpit-shell'} data-theme={resolvedTheme}>
+      <Header time={clock} title="Mi Dacia" profileName="Sandero Stepway" connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)}>
+        <div className="cockpit-segmented cockpit-drive-mode" role="group" aria-label="Modo de conducción">
+          <button className={driveMode === 'demo' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'demo'} onClick={() => setDriveMode('demo')}>DEMO</button>
+          <button className={driveMode === 'real' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'real'} onClick={() => setDriveMode('real')}>REAL GPS</button>
+        </div>
+        <StatusStrip items={[
+          ...(driveMode === 'real' ? [{ id: 'gps', label: 'GPS', value: real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: 'locate' as const }] : []),
+          { id: 'range', label: 'Autonomía', value: driveMode === 'demo' || (obd.connected && obd.data.fuelPercent !== undefined) ? `${rangeKm} km` : 'Sin dato', icon: 'fuel' },
+          { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : obd.connected ? 'Conectado' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug' },
+        ]} />
+      </Header>
       <section className="cockpit-main">
         <aside className="cockpit-left-rail">
-          <div className="cockpit-drive-mode" role="group" aria-label="Modo de conducción">
-            <button className={driveMode === 'demo' ? 'is-active' : ''} type="button" onClick={() => setDriveMode('demo')}>DEMO</button>
-            <button className={driveMode === 'real' ? 'is-active' : ''} type="button" onClick={() => setDriveMode('real')}>REAL GPS</button>
-          </div>
-          <div className="cockpit-mode"><span className={drive.telemetry.isPlaying && (!('hasFix' in drive) || drive.hasFix) ? 'cockpit-live-dot' : ''} />{
-            driveMode === 'demo'
-              ? drive.telemetry.isPlaying ? 'DEMO EN VIVO' : 'DEMO LISTO'
-              : real.error ? 'GPS SIN CONEXIÓN' : real.hasFix ? `GPS REAL · ±${Math.round(real.accuracyM ?? 0)} M` : 'BUSCANDO GPS…'
-          }</div>
+          <button className="cockpit-route-select-button" type="button" onClick={() => setRoutePlannerOpen(true)}><Icon name="route" size={20} /><span>{routeLabels.from} → {routeLabels.to}</span></button>
           {driveMode === 'real' && real.error && <p className="cockpit-gps-error">{real.error}</p>}
-          {driveMode === 'real' && real.offRoute && <p className="cockpit-gps-warning">{rerouting ? 'Recalculando ruta…' : rerouteFailed ? 'Fuera de ruta · no se pudo recalcular, reintentando' : 'Fuera de ruta · se recalculará enseguida'}</p>}
           {/* Sin señal de límite: la app no tiene ninguna fuente fiable de límites reales. */}
-          <Speedometer speed={speed} size={230} />
-          <Tachometer rpm={rpm} size={188} />
-          <button className="cockpit-route-select-button" type="button" onClick={() => setRoutePlannerOpen(true)}>↗ {routeLabels.from} → {routeLabels.to}</button>
-          <button className="cockpit-demo-button" type="button" disabled={!routeReady} onClick={drive.telemetry.isPlaying ? drive.pause : drive.play}>
-            {!routeReady ? 'Calculando ruta…' : driveMode === 'real' ? drive.telemetry.isPlaying ? 'Pausar GPS' : 'Iniciar GPS real' : drive.telemetry.isPlaying ? 'Pausar demo' : drive.telemetry.progress > 0 ? 'Continuar demo' : 'Probar demo'}
-          </button>
-          <button className="cockpit-reset-button" type="button" onClick={resetTrip}>Reiniciar recorrido</button>
+          <div className="cockpit-gauges">
+            <Speedometer speed={speed} />
+            <Tachometer rpm={rpm} />
+          </div>
+          <div className="cockpit-drive-actions">
+            <button className="cockpit-button" type="button" disabled={!routeReady} onClick={drive.telemetry.isPlaying ? drive.pause : drive.play}>
+              <Icon name={drive.telemetry.isPlaying ? 'pause' : 'play'} size={18} />
+              {!routeReady ? 'Calculando ruta…' : driveMode === 'real' ? drive.telemetry.isPlaying ? 'Pausar GPS' : 'Iniciar GPS real' : drive.telemetry.isPlaying ? 'Pausar demo' : drive.telemetry.progress > 0 ? 'Continuar demo' : 'Probar demo'}
+            </button>
+            <button className="cockpit-icon-button" type="button" aria-label="Reiniciar recorrido" title="Reiniciar recorrido" onClick={resetTrip}><Icon name="reset" /></button>
+          </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap mode={driveMode} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} municipality={routeContext.municipality} />
-          <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={navigation.distanceLabel} arrow={guidance.arrow} roadName={guidance.roadName} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={Number(remainingKm.toFixed(1))} heading={`${Math.round(drive.telemetry.bearingDeg)}°`} />
+          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} />
+          <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={remainingKm} headingDeg={drive.telemetry.bearingDeg} />
         </section>
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />
           <div className="cockpit-tab-content" id={`cockpit-panel-${tab}`} role="tabpanel" aria-labelledby={`cockpit-tab-${tab}`}>
-            {tab === 'drive' && <VehicleStatus dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={Math.round(fuelPercent / 100 * 675)} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} speedKmh={speed} rpm={driveMode === 'demo' ? rpm : obd.data.rpm} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} />}
+            {tab === 'drive' && <VehicleStatus dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} />}
             {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: driveMode === 'real' ? real.maxSpeedKph : demoMaxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : 0, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? real.altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
-            {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} rpm={driveMode === 'demo' ? rpm : obd.data.rpm} speedKmh={speed} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
+            {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
           </div>
-          <StatusStrip items={[{ id: 'gps', label: 'GPS', value: driveMode === 'demo' ? 'Demo' : real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: '⌖' }, { id: 'range', label: 'Autonomía', value: driveMode === 'demo' ? '486 km' : obd.connected && obd.data.fuelPercent !== undefined ? `${Math.round(obd.data.fuelPercent / 100 * 675)} km` : 'Sin dato', icon: '◒' }, { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : obd.connected ? 'Conectado' : obd.supported ? 'Disponible' : 'No compatible', icon: '⌁' }]} />
-          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: '↗', active: true, onClick: () => setRoutePlannerOpen(true) }, { id: 'fuel', label: 'Combustible', icon: '◒', onClick: () => setTab('drive') }, { id: 'parking', label: 'Aparcar', icon: 'P', onClick: () => setParkingOpen(true) }, { id: 'food', label: 'Comer', icon: '🍴', onClick: () => setFoodDialogOpen(true) }]} />
+          <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: 'route', onClick: () => setRoutePlannerOpen(true) }, { id: 'fuel', label: 'Combustible', icon: 'fuel', onClick: () => setTab('drive') }, { id: 'parking', label: 'Aparcar', icon: 'parking', onClick: () => setParkingOpen(true) }, { id: 'food', label: 'Comer', icon: 'food', onClick: () => setFoodDialogOpen(true) }]} />
         </aside>
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
@@ -391,7 +400,7 @@ function App() {
       {restoreOpen && <RestoreDialog onRestored={reloadSettings} onClose={() => setRestoreOpen(false)} />}
       {parkingOpen && <ParkingDialog lastKnown={real.lastFix} onClose={() => setParkingOpen(false)} />}
       {emergencyOpen && <EmergencyDialog lastKnown={real.lastFix} onClose={() => setEmergencyOpen(false)} />}
-      {tool && <ToolDialog title={tool.title} text={tool.text} onClose={() => setTool(null)} />}
+      {tool && <ToolDialog title={tool.title} text={tool.text} icon={tool.icon} onClose={() => setTool(null)} />}
     </main>
   )
 }

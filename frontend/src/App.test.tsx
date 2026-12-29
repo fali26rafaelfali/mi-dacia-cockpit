@@ -14,7 +14,7 @@ const sendFix = (longitude: number, latitude: number) => act(async () => {
   watchers.forEach((watcher) => watcher(position as GeolocationPosition))
 })
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
-const tripKm = () => Number(screen.getByText('Viaje', { selector: '.cockpit-status-grid span' }).nextElementSibling!.textContent!.replace(' km', ''))
+const tripKm = () => Number(screen.getByText('Viaje', { selector: '.cockpit-status-grid span' }).nextElementSibling!.textContent!.replace(' km', '').replace(',', '.'))
 const arrival = () => screen.getByText('Llegada').nextElementSibling!.textContent
 const driveOffRoute = async (from: number, to: number) => {
   for (let second = from; second < to; second += 1) { await sendFix(-5.40 + second * .0002, 36.23); await wait(1_000) }
@@ -97,11 +97,35 @@ test('reintenta el recálculo hasta que vuelve la red', async () => {
   osrmCalls = 0
   for (let second = 0; second < 40; second += 1) { await sendFix(-5.40 + second * .0002, 36.23); await wait(1_000) }
   expect(osrmCalls).toBe(3)
-  expect(screen.getByText(/no se pudo recalcular, reintentando/)).toBeTruthy()
+  expect(screen.getByText('No se pudo recalcular, reintentando')).toBeTruthy()
   osrmOnline = true
   for (let second = 40; second < 60; second += 1) { await sendFix(-5.40 + second * .0002, 36.23); await wait(1_000) }
   expect(osrmCalls).toBeGreaterThan(3)
   expect(screen.getAllByText(/Ubicación actual →/).length).toBeGreaterThan(0)
+})
+
+test('sin OBD el cuentavueltas no enseña un cero inventado', async () => {
+  render(<App />)
+  await wait(100)
+  expect(screen.getByLabelText('Motor: 0 rpm')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(...FALLBACK_ROUTE[0] as [number, number])
+  expect(screen.getByLabelText('Velocidad: 54 km/h')).toBeTruthy()
+  expect(screen.getByLabelText('Motor: sin datos')).toBeTruthy()
+})
+
+test('el tema automático sigue al de la tablet', async () => {
+  let light = true
+  let notify = () => undefined as void
+  vi.stubGlobal('matchMedia', () => ({ get matches() { return light }, addEventListener: (_: string, listener: () => void) => { notify = listener }, removeEventListener: () => undefined }))
+  localStorage.setItem('cockpit_theme', 'system')
+  render(<App />)
+  await wait(100)
+  const theme = () => document.querySelector('main')!.dataset.theme
+  expect(theme()).toBe('light')
+  light = false
+  act(() => notify())
+  expect(theme()).toBe('dark')
 })
 
 test('los kilómetros y el tiempo del viaje siguen al recalcular la ruta', async () => {

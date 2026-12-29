@@ -1,0 +1,85 @@
+import { useRef, useState } from 'react'
+import { formatKm } from '../core/format'
+import { applyRestore, parseBackup, planRestore, type Backup, type RestorePlan } from '../features/backup/backup'
+
+/** Una copia real ocupa como mucho unos pocos MB: evita cargar un vídeo elegido por error. */
+const MAX_FILE_BYTES = 20 * 1024 * 1024
+
+type Step =
+  | { name: 'choose'; error?: string }
+  | { name: 'confirm'; fileName: string; backup: Backup; plan: RestorePlan }
+  | { name: 'done'; trips: number }
+
+const plural = (count: number, one: string, many: string) => count === 1 ? `1 ${one}` : `${count} ${many}`
+
+function describe({ trips, alreadyHere, parking, theme, wake, otherKeys }: RestorePlan) {
+  const lines: string[] = []
+  if (trips.length) {
+    const km = formatKm(trips.reduce((total, trip) => total + trip.tripM, 0))
+    lines.push(`Se ${trips.length === 1 ? 'añade' : 'añaden'} ${plural(trips.length, 'viaje', 'viajes')} al historial (${km})${alreadyHere ? `; ${plural(alreadyHere, 'ya estaba', 'ya estaban')}` : ''}.`)
+  }
+  if (parking) lines.push(`Dónde aparcaste: la posición del ${new Date(parking.parkedAt).toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`)
+  if (theme) lines.push(`Tema: ${theme === 'dark' ? 'oscuro' : theme === 'light' ? 'claro' : 'automático'}.`)
+  if (wake !== null) lines.push(`Pantalla siempre encendida: ${wake ? 'activada' : 'desactivada'}.`)
+  if (otherKeys.length) lines.push('Datos de la versión antigua de la app. Se guardan, pero esta versión no los muestra.')
+  return lines
+}
+
+export function RestoreDialog({ onRestored, onClose }: { onRestored: () => void; onClose: () => void }) {
+  const inputRef = useRef<HTMLInputElement>(null)
+  const [step, setStep] = useState<Step>({ name: 'choose' })
+
+  const readFile = async (file: File) => {
+    const notABackup = `«${file.name}» no es una copia de esta app. Busca un archivo que empiece por «cockpit-backup».`
+    if (file.size > MAX_FILE_BYTES) { setStep({ name: 'choose', error: notABackup }); return }
+    try {
+      const backup = parseBackup(await file.text())
+      setStep(backup ? { name: 'confirm', fileName: file.name, backup, plan: planRestore(backup) } : { name: 'choose', error: notABackup })
+    } catch {
+      setStep({ name: 'choose', error: `No se ha podido leer «${file.name}».` })
+    }
+  }
+
+  const restore = (backup: Backup) => {
+    // Se recalcula por si se ha archivado un viaje con esta ventana abierta.
+    const { trips, writes } = planRestore(backup)
+    if (!applyRestore(writes)) {
+      setStep({ name: 'choose', error: 'No queda sitio en la tablet para restaurar esta copia. No se ha cambiado nada. Descarga y borra algún viaje en «Historial de viajes» y vuelve a intentarlo.' })
+      return
+    }
+    onRestored()
+    setStep({ name: 'done', trips: trips.length })
+  }
+
+  const chooseButton = (label: string, secondary: boolean) =>
+    <button type="button" className={secondary ? 'cockpit-button cockpit-button--secondary' : 'cockpit-button'} onClick={() => inputRef.current?.click()}>{label}</button>
+  const lines = step.name === 'confirm' ? describe(step.plan) : []
+
+  return <div className="cockpit-dialog-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
+    <section className="cockpit-dialog cockpit-parking-dialog cockpit-restore-dialog" role="dialog" aria-modal="true" aria-labelledby="restore-title">
+      <h2 id="restore-title">Restaurar copia</h2>
+      {/* Sin filtro de tipo: algunos Android no reconocen los .json y no dejarían elegir la copia. */}
+      <input ref={inputRef} type="file" hidden aria-label="Archivo de copia" onChange={(event) => {
+        const file = event.target.files?.[0]
+        event.target.value = ''
+        if (file) void readFile(file)
+      }} />
+      {step.name === 'choose' && <>
+        <p>Elige el archivo que descargaste con «Copia de seguridad». Verás lo que se va a recuperar antes de cambiar nada.</p>
+        {step.error && <p className="cockpit-restore-dialog__error" role="alert">{step.error}</p>}
+        {chooseButton('Elegir archivo', false)}
+      </>}
+      {step.name === 'confirm' && <>
+        <p>{step.fileName}</p>
+        {lines.length > 0
+          ? <><ul>{lines.map((line) => <li key={line}>{line}</li>)}</ul><p>No se borra ningún viaje de esta tablet.</p></>
+          : <p>Esta tablet ya tiene todo lo que se puede recuperar de esta copia.</p>}
+        {step.plan.damaged > 0 && <p className="cockpit-restore-dialog__error">{plural(step.plan.damaged, 'viaje de la copia está dañado y no se puede', 'viajes de la copia están dañados y no se pueden')} recuperar.</p>}
+        {lines.length > 0 && <button type="button" className="cockpit-button" onClick={() => restore(step.backup)}>Restaurar</button>}
+        {chooseButton('Elegir otro archivo', true)}
+      </>}
+      {step.name === 'done' && <p role="status">Copia restaurada.{step.trips > 0 && ` ${plural(step.trips, 'viaje añadido', 'viajes añadidos')} a «Historial de viajes».`}</p>}
+      <button type="button" className="cockpit-button cockpit-button--secondary" onClick={onClose}>{step.name === 'done' ? 'Cerrar' : 'Cancelar'}</button>
+    </section>
+  </div>
+}

@@ -72,15 +72,9 @@ export function applyMapWeather(map: MapLibreMap, host: HTMLElement, weather: Ma
   host.classList.toggle('cockpit-map-wrap--fog', weather.fog)
 }
 
-export function installAdaptiveQuality(map: MapLibreMap, report: (quality: string) => void): () => void {
-  let previousQuality = ''
+export function installAdaptiveQuality(map: MapLibreMap): () => void {
   const update = () => {
     const zoom = map.getZoom()
-    const quality = zoom >= 18 ? 'Detalle cercano' : zoom >= 16.5 ? 'Equilibrado' : 'Relieve'
-    if (quality !== previousQuality) {
-      previousQuality = quality
-      report(quality)
-    }
     if (map.getLayer('osm-trees')) map.setLayoutProperty('osm-trees', 'visibility', zoom >= 17 ? 'visible' : 'none')
     if (map.getLayer('osm-lamps')) map.setLayoutProperty('osm-lamps', 'visibility', zoom >= 16.5 ? 'visible' : 'none')
     if (map.getLayer('osm-signs')) map.setLayoutProperty('osm-signs', 'visibility', zoom >= 15.5 ? 'visible' : 'none')

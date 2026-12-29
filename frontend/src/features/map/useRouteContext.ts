@@ -3,7 +3,8 @@ import { fetchFoodStops, fetchMunicipality, type FoodStop } from './routePlaces'
 import type { DriveRoute } from './types'
 
 export function useRouteContext(route: DriveRoute, distanceM: number) {
-  const [municipality, setMunicipality] = useState('')
+  // null = la consulta ha fallado: se avisa en pantalla, pero la voz no lo lee.
+  const [municipality, setMunicipality] = useState<string | null>('')
   const [foodStops, setFoodStops] = useState<FoodStop[]>([])
   const [foodLoading, setFoodLoading] = useState(false)
   const [foodError, setFoodError] = useState('')
@@ -12,7 +13,8 @@ export function useRouteContext(route: DriveRoute, distanceM: number) {
 
   useEffect(() => {
     const controller = new AbortController()
-    void fetchMunicipality(localityCoordinate, controller.signal).then(setMunicipality).catch(() => undefined)
+    void fetchMunicipality(localityCoordinate, controller.signal).then(setMunicipality)
+      .catch(() => { if (!controller.signal.aborted) setMunicipality(null) })
     return () => controller.abort()
   }, [localityCoordinate])
 

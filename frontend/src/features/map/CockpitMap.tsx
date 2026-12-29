@@ -5,7 +5,7 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
 import type { DriveRoute, DriveTelemetry } from './types'
 import { animateDriveMap, createVehicleMarker } from './animateDriveMap'
-import { Car3D } from './Car3D'
+import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
 import { applyMapWeather, installAdaptiveQuality, loadRealWeather } from './MapEnvironment'
 import { installManeuverPreview } from './Maneuvers3D'
@@ -48,13 +48,19 @@ function createFixedRouteArrows(route: DriveRoute) {
   return { type: 'FeatureCollection' as const, features }
 }
 
-export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, toLabel, municipality }: { mode: 'demo' | 'real'; route: DriveRoute; telemetry: DriveTelemetry; liveTelemetry: { current: DriveTelemetry }; fromLabel: string; toLabel: string; municipality?: string }) {
+function MapTool({ label, icon, pressed, disabled, onClick }: { label: string; icon: IconName; pressed: boolean; disabled?: boolean; onClick: () => void }) {
+  return <button type="button" aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon name={icon} size={20} /><span>{label}</span></button>
+}
+
+/** Tiempo que se leen los créditos del mapa antes de plegarse en su botón. */
+const ATTRIBUTION_VISIBLE_MS = 6_000
+
+export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { route: DriveRoute; telemetry: DriveTelemetry; liveTelemetry: { current: DriveTelemetry }; municipality?: string | null }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const [weather, setWeather] = useState('Tiempo real…')
   const [altitude, setAltitude] = useState<number | null>(null)
-  const [quality, setQuality] = useState('Relieve')
   const [landscape, setLandscape] = useState(false)
   const landscapeRef = useRef(false)
   const globalViewRef = useRef(false)
@@ -128,15 +134,10 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
   // NIVEL B: edificios foto-realistas de Google (necesita clave en .env.local).
   const google3dKey = import.meta.env.VITE_GOOGLE3D_KEY as string | undefined
   const [photoreal, setPhotoreal] = useState(false)
-  const [photorealNote, setPhotorealNote] = useState('')
   const photorealRef = useRef<{ setEnabled(enabled: boolean): void; destroy(): void } | null>(null)
   const togglePhotoreal = async () => {
-    if (!google3dKey) {
-      setPhotorealNote('Falta tu clave de Google (VITE_GOOGLE3D_KEY) para el 3D real.')
-      return
-    }
     const map = mapRef.current
-    if (!map) return
+    if (!map || !google3dKey) return
     const next = !photoreal
     setPhotoreal(next)
     if (!photorealRef.current) {
@@ -177,6 +178,7 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
       maxZoom: 21,
       maxPitch: 75,
       attributionControl: false,
+      locale: { 'NavigationControl.ZoomIn': 'Acercar', 'NavigationControl.ZoomOut': 'Alejar', 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Map.Title': 'Mapa' },
     })
     map.setMissingStyleImageResolver((imageId) => {
       if (!map.hasImage(imageId)) {
@@ -188,6 +190,11 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
     const stopAnimation = animateDriveMap(map, marker, closeCar, route, liveTelemetry, (meters) => setAltitude(Math.round(meters)), landscapeRef, globalViewRef)
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
+    const foldAttribution = window.setTimeout(() => {
+      const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib')
+      credits?.classList.remove('maplibregl-compact-show')
+      credits?.removeAttribute('open')
+    }, ATTRIBUTION_VISIBLE_MS)
     map.on('load', () => {
       map.setLight({ anchor: 'map', color: '#fff1d5', intensity: 0.72, position: [1.25, 205, 48] })
       try {
@@ -246,7 +253,7 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
         map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true)
       }
       installOsmFurniture(map)
-      stopAdaptiveQuality = installAdaptiveQuality(map, setQuality)
+      stopAdaptiveQuality = installAdaptiveQuality(map)
       void loadRealWeather(route.points[0].coordinate, furnitureController.signal).then((current) => {
         if (wrapRef.current) applyMapWeather(map, wrapRef.current, current)
         setWeather(`${current.label} · ${Math.round(current.temperatureC)} °C`)
@@ -286,11 +293,12 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
       map.moveLayer('demo-route-arrows')
       const bounds = new maplibregl.LngLatBounds()
       route.points.forEach((point) => bounds.extend([...point.coordinate]))
-      map.fitBounds(bounds, { padding: { top: 80, right: 70, bottom: 180, left: 70 }, maxZoom: 15.8, duration: 0 })
+      map.fitBounds(bounds, { padding: { top: 110, right: 90, bottom: 150, left: 50 }, maxZoom: 15.8, duration: 0 })
       map.setPitch(58)
     })
     return () => {
       furnitureController.abort()
+      window.clearTimeout(foldAttribution)
       if (globalRefreshRef.current !== null) window.clearInterval(globalRefreshRef.current)
       globalRefreshRef.current = null
       globalAbortRef.current?.abort()
@@ -304,5 +312,31 @@ export function CockpitMap({ mode, route, telemetry, liveTelemetry, fromLabel, t
     }
   }, [route, liveTelemetry])
 
-  return <div className={`cockpit-map-wrap${globalView ? ' cockpit-map-wrap--global' : ''}`} ref={wrapRef}><div className="cockpit-map" ref={hostRef} /><div className="cockpit-map-label"><span>{globalView ? "GOD'S EYE · EN VIVO" : mode === 'demo' ? 'RUTA DEMO' : 'RUTA CON GPS'}</span><strong>{fromLabel} → {toLabel}</strong><div className="cockpit-map-label__place"><div><span>CALLE ACTUAL</span><b>{telemetry.roadName || 'Vía sin nombre'}</b></div><div><span>LOCALIDAD</span><b>{municipality || 'Localizando…'}</b></div></div><div className="cockpit-map-label__environment"><em>{weather}</em><em>{altitude === null ? 'Altitud…' : `${altitude} m`}</em><em>{quality}</em></div><div className="cockpit-map-toggles"><button className="cockpit-landscape-toggle cockpit-global-toggle" type="button" aria-pressed={globalView} onClick={toggleGlobalView}>{globalView ? 'Volver a navegación' : 'Vista global'}</button><button className="cockpit-landscape-toggle" type="button" aria-pressed={landscape && !globalView} onClick={toggleLandscape} disabled={globalView}>{landscape && !globalView ? 'Volver al coche' : 'Paisaje 3D'}</button><button className="cockpit-landscape-toggle" type="button" aria-pressed={satellite || globalView} onClick={toggleSatellite} disabled={globalView}>{satellite || globalView ? 'Mapa normal' : 'Satélite'}</button><button className="cockpit-landscape-toggle" type="button" aria-pressed={photoreal} onClick={togglePhotoreal} title={google3dKey ? 'Edificios foto-realistas de Google' : 'Necesita tu clave de Google (Nivel B)'}>{photoreal ? '3D normal' : '3D real'}</button></div>{photorealNote ? <em className="cockpit-photoreal-note">{photorealNote}</em> : null}</div>{globalView ? <aside className="cockpit-global-panel" aria-label="Datos de la vista global"><div><span className="cockpit-live-dot" /><strong>VISTA REGIONAL 3D</strong></div><p>{globalStatus}</p><small>✈ Posiciones ADS-B reales</small><small>⚓ Barcos AIS · necesita clave privada</small><button type="button" onClick={() => void refreshGlobalContacts()}>Actualizar contactos</button></aside> : null}<Car3D speed={telemetry.speedKph} /></div>
+  return (
+    <div className={`cockpit-map-wrap${globalView ? ' cockpit-map-wrap--global' : ''}`} ref={wrapRef}>
+      <div className="cockpit-map" ref={hostRef} />
+      <div className="cockpit-map-tools" role="group" aria-label="Vistas del mapa">
+        <MapTool label="Satélite" icon="layers" pressed={satellite && !globalView} disabled={globalView} onClick={toggleSatellite} />
+        <MapTool label="Paisaje" icon="mountain" pressed={landscape && !globalView} disabled={globalView} onClick={toggleLandscape} />
+        <MapTool label="Global" icon="globe" pressed={globalView} onClick={toggleGlobalView} />
+        {/* Sin clave de Google no puede funcionar: no se enseña un botón que no hace nada. */}
+        {google3dKey && <MapTool label="3D real" icon="building" pressed={photoreal} onClick={() => { void togglePhotoreal() }} />}
+      </div>
+      <div className="cockpit-map-place">
+        <span className="cockpit-map-place__street"><Icon name="pin" size={18} /><span><strong>{telemetry.roadName || 'Vía sin nombre'}</strong><small>{municipality === null ? 'Localidad no disponible' : municipality || 'Buscando localidad…'}</small></span></span>
+        <span><Icon name="cloud" size={16} />{weather}</span>
+        {altitude !== null && <span><Icon name="mountain" size={16} />{altitude} m</span>}
+      </div>
+      {globalView && (
+        <aside className="cockpit-global-panel" aria-label="Datos de la vista global">
+          <strong><span className="cockpit-dot cockpit-dot--ok" />Vista regional 3D</strong>
+          <p>{globalStatus}</p>
+          <small><Icon name="plane" size={14} />Posiciones ADS-B reales</small>
+          <small><Icon name="anchor" size={14} />Barcos AIS: necesita clave privada</small>
+          <button type="button" className="cockpit-chip-button" onClick={() => void refreshGlobalContacts()}><Icon name="reset" size={16} />Actualizar</button>
+          <button type="button" className="cockpit-chip-button" onClick={toggleGlobalView}><Icon name="close" size={16} />Volver a navegación</button>
+        </aside>
+      )}
+    </div>
+  )
 }

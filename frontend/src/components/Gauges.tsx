@@ -88,8 +88,8 @@ function Gauge({ value, max, label, unit, majorStep, minorPerMajor, scale = 1, s
   )
 }
 
-export function Speedometer({ speed }: { speed: number }) {
-  return <Gauge className="cockpit-gauge--speed" value={speed} max={200} label="Velocidad" unit="km/h" majorStep={20} minorPerMajor={4} scaleLabel="Velocidad" />
+export function Speedometer({ speed, warningKph }: { speed: number; /** Aviso que ha elegido el conductor: desde ahí la esfera va en rojo. */ warningKph?: number }) {
+  return <Gauge className="cockpit-gauge--speed" value={speed} max={200} label="Velocidad" unit="km/h" majorStep={20} minorPerMajor={4} scaleLabel="Velocidad" redFrom={warningKph} />
 }
 
 export function Tachometer({ rpm }: { rpm?: number }) {

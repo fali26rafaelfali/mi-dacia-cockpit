@@ -31,6 +31,7 @@ export interface VehicleStatusProps {
   batteryVoltage?: number
   tirePressureBar?: number[]
   alerts?: VehicleAlert[]
+  onAlertsClick?: () => void
   coolantC?: number
   tripKm?: number
 }
@@ -42,6 +43,7 @@ export function VehicleStatus({
   batteryVoltage,
   tirePressureBar = [2.3, 2.3, 2.2, 2.2],
   alerts = [],
+  onAlertsClick,
   coolantC,
   tripKm = 0,
 }: VehicleStatusProps) {
@@ -53,9 +55,12 @@ export function VehicleStatus({
       <div className="cockpit-card__heading">
         <h2 id="vehicle-status-title">Estado del coche</h2>
         <span className={alerts.length ? 'cockpit-badge cockpit-badge--warning' : 'cockpit-badge cockpit-badge--ok'}>
-          {alerts.length ? `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD real' : engineAvailable ? 'Todo correcto' : 'GPS real'}
+          {alerts.length ? alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD real' : engineAvailable ? 'Todo correcto' : 'GPS real'}
         </span>
       </div>
+      {alerts.length > 0 && <button type="button" className={`cockpit-alert cockpit-alert--${alerts[0].level}`} onClick={onAlertsClick}>
+        <Icon name="wrench" size={18} /><span><strong>{alerts[0].title}</strong> {alerts[0].description}</span>{alerts.length > 1 && <b>+{alerts.length - 1}</b>}<Icon name="chevron" size={16} />
+      </button>}
       <Car3D />
       <div className={fuel !== undefined && fuel < 15 ? 'cockpit-fuel cockpit-fuel--low' : 'cockpit-fuel'}>
         <div className="cockpit-fuel__meta">
@@ -72,15 +77,6 @@ export function VehicleStatus({
         <Tile icon="battery" label="Batería" value={show(batteryVoltage, 1)} unit="V" />
         <Tile icon="tire" label="Neumáticos" value={dataMode === 'demo' ? decimal(Math.min(...tirePressureBar)) : NO_DATA} unit="bar" />
       </div>
-      {alerts.length > 0 && (
-        <ul className="cockpit-alert-list">
-          {alerts.map((alert) => (
-            <li className={`cockpit-alert cockpit-alert--${alert.level}`} key={alert.id}>
-              <strong>{alert.title}</strong>{alert.description && <span>{alert.description}</span>}
-            </li>
-          ))}
-        </ul>
-      )}
     </section>
   )
 }
@@ -146,6 +142,8 @@ export function TripPanel({ trip, onReset, dataMode = 'demo' }: TripPanelProps) 
   const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
   const demo = dataMode === 'demo'
+  // En real sale de los repostajes apuntados; sin ellos no se inventa.
+  const knownConsumption = demo || trip.consumptionL100Km > 0
   return (
     <section className="cockpit-card">
       <div className="cockpit-card__heading">
@@ -157,8 +155,8 @@ export function TripPanel({ trip, onReset, dataMode = 'demo' }: TripPanelProps) 
         <Tile icon="clock" label="Duración" value={`${hours ? `${hours}h ` : ''}${minutes}m ${String(seconds).padStart(2, '0')}s`} />
         <Tile icon="gauge" label="Media" value={String(trip.averageKmh)} unit="km/h" />
         <Tile icon="activity" label="Máxima" value={String(Math.round(trip.maxSpeedKmh ?? 0))} unit="km/h" />
-        <Tile icon="fuel" label="Consumo" value={demo ? decimal(trip.consumptionL100Km) : NO_DATA} unit="l/100" />
-        <Tile icon="euro" label="Coste" value={demo ? decimal(trip.costEuro ?? 0, 2) : NO_DATA} unit="€" />
+        <Tile icon="fuel" label={demo ? 'Consumo' : 'Gasto medio'} value={knownConsumption ? decimal(trip.consumptionL100Km) : NO_DATA} unit="l/100" />
+        <Tile icon="euro" label={demo ? 'Coste' : 'Coste aprox.'} value={knownConsumption ? decimal(trip.costEuro ?? 0, 2) : NO_DATA} unit="€" />
       </div>
       <h3>Conducción</h3>
       <div className="cockpit-tiles">

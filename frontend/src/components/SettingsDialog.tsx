@@ -1,0 +1,42 @@
+import { SPEED_WARNING_RANGE } from '../core/storage'
+import { FUEL_TYPES, type CockpitSettings } from '../core/types'
+import { FUELS } from '../features/fuel/fuelPrices'
+import { DialogFrame } from './DialogFrame'
+import { Switch } from './Fields'
+import { Icon } from './Icon'
+
+const DEFAULT_WARNING_KPH = 120
+const STEP_KPH = 5
+
+export function SettingsDialog({ settings, onChange, voiceSupported, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
+  settings: CockpitSettings
+  onChange: (patch: Partial<CockpitSettings>) => void
+  voiceSupported: boolean
+  onTestVoice: () => void
+  wakeWanted: boolean
+  wakeLabel: string
+  onToggleWake: () => void
+  onClose: () => void
+}) {
+  const { voiceEnabled, speedWarningKph, fuelType } = settings
+  const changeSpeed = (step: number) => onChange({ speedWarningKph: Math.min(SPEED_WARNING_RANGE.max, Math.max(SPEED_WARNING_RANGE.min, (speedWarningKph ?? DEFAULT_WARNING_KPH) + step)) })
+  return (
+    <DialogFrame title="Ajustes" eyebrow="Se guardan en esta tablet" icon="sliders" closeLabel="Cerrar" onClose={onClose}>
+      <Switch label="Voz" detail={voiceSupported ? 'Giros, localidades y aviso de velocidad' : 'Este navegador no tiene voz'} checked={voiceEnabled} onChange={(checked) => onChange({ voiceEnabled: checked })} />
+      {voiceEnabled && voiceSupported && <button type="button" className="cockpit-button cockpit-button--secondary" onClick={onTestVoice}><Icon name="volume" size={20} />Probar la voz</button>}
+      <Switch label="Aviso de velocidad" detail="Avisa al pasar la velocidad que tú elijas" checked={speedWarningKph !== null} onChange={(checked) => onChange({ speedWarningKph: checked ? DEFAULT_WARNING_KPH : null })} />
+      {speedWarningKph !== null && <>
+        <div className="cockpit-stepper" role="group" aria-label="Velocidad del aviso">
+          <button type="button" className="cockpit-icon-button" aria-label="Bajar 5 km/h" disabled={speedWarningKph <= SPEED_WARNING_RANGE.min} onClick={() => changeSpeed(-STEP_KPH)}><Icon name="minus" /></button>
+          <output>{speedWarningKph} <small>km/h</small></output>
+          <button type="button" className="cockpit-icon-button" aria-label="Subir 5 km/h" disabled={speedWarningKph >= SPEED_WARNING_RANGE.max} onClick={() => changeSpeed(STEP_KPH)}><Icon name="plus" /></button>
+        </div>
+        <p className="cockpit-dialog__note">El velocímetro se pone en rojo{voiceEnabled ? ' y lo dice la voz' : ''}. No es el límite de la carretera: la app no lo conoce, así que mira siempre las señales.</p>
+      </>}
+      <label className="cockpit-select cockpit-select--row"><span>Combustible del coche</span>
+        <select value={fuelType} onChange={(event) => onChange({ fuelType: event.target.value as CockpitSettings['fuelType'] })}>{FUEL_TYPES.map((type) => <option key={type} value={type}>{FUELS[type].label}</option>)}</select>
+      </label>
+      <Switch label="Pantalla siempre encendida" detail={wakeLabel} checked={wakeWanted} onChange={onToggleWake} />
+    </DialogFrame>
+  )
+}

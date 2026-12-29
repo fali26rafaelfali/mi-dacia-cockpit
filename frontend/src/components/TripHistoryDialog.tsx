@@ -14,7 +14,14 @@ function formatDuration(seconds: number) {
   return minutes < 60 ? `${minutes} min` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`
 }
 
-export function TripHistoryDialog({ onDownload, onClose }: { onDownload: (trip: ArchivedTrip) => void; onClose: () => void }) {
+export function TripHistoryDialog({ current, onDownloadCurrent, onDownload, onClose }: {
+  /** Cómo va la grabación del viaje en curso. */
+  current: { state: string; text: string }
+  /** Solo si el viaje en curso ya tiene recorrido. */
+  onDownloadCurrent?: () => void
+  onDownload: (trip: ArchivedTrip) => void
+  onClose: () => void
+}) {
   const [trips, setTrips] = useState(() => cockpitStorage.loadTripHistory())
   const [deleting, setDeleting] = useState<number | null>(null)
   const totalM = trips.reduce((total, trip) => total + trip.tripM, 0)
@@ -28,6 +35,11 @@ export function TripHistoryDialog({ onDownload, onClose }: { onDownload: (trip: 
 
   return (
     <DialogFrame title="Historial de viajes" eyebrow={`${trips.length === 1 ? '1 viaje' : `${trips.length} viajes`} · ${formatKm(totalM)} en total`} icon="history" className="cockpit-dialog--wide" closeLabel="Cerrar historial" onClose={onClose}>
+      <div className="cockpit-list"><article>
+        <strong>Viaje actual</strong><span className={onDownloadCurrent ? 'cockpit-badge cockpit-badge--warning' : 'cockpit-badge'}>{current.state}</span>
+        <small className="cockpit-list__line">{current.text}</small>
+        {onDownloadCurrent && <div className="cockpit-list__actions"><button type="button" className="cockpit-chip-button" onClick={onDownloadCurrent}><Icon name="download" size={16} />Descargar viaje actual</button></div>}
+      </article></div>
       <p className="cockpit-dialog__note">El viaje actual pasa aquí al pulsar «Reiniciar recorrido», o solo, si vuelves a circular tras más de 4 horas sin moverte.</p>
       {trips.length === 0 && <p>Todavía no hay viajes guardados.</p>}
       <div className="cockpit-list">{trips.map((trip) => <article key={trip.startedAt}>

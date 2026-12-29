@@ -1,51 +1,33 @@
+import type { ReactNode } from 'react'
 import type { CockpitTab } from './cockpit.types'
-
-const icons = {
-  menu: '☰',
-  route: '↗',
-  settings: '⚙',
-  fuel: '◒',
-  parking: 'P',
-  radar: '⌖',
-  emergency: 'SOS',
-  history: '↶',
-  backup: '⇧',
-}
+import { DialogFrame } from './DialogFrame'
+import { Icon, type IconName } from './Icon'
 
 export interface HeaderProps {
-  time?: Date
-  title?: string
-  connected?: boolean
-  statusLabel?: string
-  profileName?: string
-  onMenuClick?: () => void
+  time: Date
+  title: string
+  connected: boolean
+  statusLabel: string
+  profileName: string
+  onMenuClick: () => void
+  /** Controles y datos que van en el centro de la barra. */
+  children?: ReactNode
 }
 
-export function Header({
-  time = new Date(),
-  title = 'Mi Dacia',
-  connected = false,
-  statusLabel = 'Sin conexión',
-  profileName = 'Conductor',
-  onMenuClick,
-}: HeaderProps) {
-  const formattedTime = new Intl.DateTimeFormat('es-ES', {
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(time)
+export function Header({ time, title, connected, statusLabel, profileName, onMenuClick, children }: HeaderProps) {
+  const formattedTime = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' }).format(time)
 
   return (
     <header className="cockpit-header">
-      <button className="cockpit-icon-button" type="button" onClick={onMenuClick} aria-label="Abrir menú">
-        <span aria-hidden="true">{icons.menu}</span>
-      </button>
+      <button className="cockpit-icon-button" type="button" onClick={onMenuClick} aria-label="Abrir menú"><Icon name="menu" /></button>
       <div className="cockpit-header__brand">
-        <span className="cockpit-header__mark" aria-hidden="true">D</span>
+        <span className="cockpit-header__mark"><Icon name="car" /></span>
         <div>
           <h1>{title}</h1>
           <span>{profileName}</span>
         </div>
       </div>
+      {children}
       <div className="cockpit-header__status" aria-label="Estado del vehículo">
         <span className={connected ? 'cockpit-dot cockpit-dot--ok' : 'cockpit-dot'} />
         <span>{statusLabel}</span>
@@ -60,15 +42,15 @@ export interface TabsProps {
   onChange: (tab: CockpitTab) => void
 }
 
-const tabItems: Array<{ id: CockpitTab; label: string }> = [
-  { id: 'drive', label: 'Conducción' },
-  { id: 'trip', label: 'Viaje' },
-  { id: 'engine', label: 'Motor' },
+const tabItems: Array<{ id: CockpitTab; label: string; icon: IconName }> = [
+  { id: 'drive', label: 'Coche', icon: 'car' },
+  { id: 'trip', label: 'Viaje', icon: 'road' },
+  { id: 'engine', label: 'Motor', icon: 'engine' },
 ]
 
 export function Tabs({ activeTab, onChange }: TabsProps) {
   return (
-    <div className="cockpit-tabs" role="tablist" aria-label="Información del vehículo">
+    <div className="cockpit-segmented cockpit-tabs" role="tablist" aria-label="Información del vehículo">
       {tabItems.map((tab) => (
         <button
           type="button"
@@ -77,11 +59,11 @@ export function Tabs({ activeTab, onChange }: TabsProps) {
           aria-selected={activeTab === tab.id}
           aria-controls={`cockpit-panel-${tab.id}`}
           tabIndex={activeTab === tab.id ? 0 : -1}
-          className={activeTab === tab.id ? 'cockpit-tabs__tab cockpit-tabs__tab--active' : 'cockpit-tabs__tab'}
+          className={activeTab === tab.id ? 'is-active' : ''}
           key={tab.id}
           onClick={() => onChange(tab.id)}
         >
-          {tab.label}
+          <Icon name={tab.icon} size={18} />{tab.label}
         </button>
       ))}
     </div>
@@ -91,37 +73,16 @@ export function Tabs({ activeTab, onChange }: TabsProps) {
 export interface QuickAction {
   id: string
   label: string
-  icon?: string
-  active?: boolean
-  disabled?: boolean
+  icon: IconName
   onClick: () => void
 }
 
-export interface QuickActionsProps {
-  actions?: QuickAction[]
-}
-
-export function QuickActions({ actions }: QuickActionsProps) {
-  const fallback: QuickAction[] = [
-    { id: 'route', label: 'Ruta', icon: icons.route, onClick: () => undefined },
-    { id: 'fuel', label: 'Combustible', icon: icons.fuel, onClick: () => undefined },
-    { id: 'parking', label: 'Aparcar', icon: icons.parking, onClick: () => undefined },
-    { id: 'radar', label: 'Radar', icon: icons.radar, onClick: () => undefined },
-  ]
-  const items = actions ?? fallback
-
+export function QuickActions({ actions }: { actions: QuickAction[] }) {
   return (
     <nav className="cockpit-quick-actions" aria-label="Acciones rápidas">
-      {items.map((action) => (
-        <button
-          type="button"
-          className={action.active ? 'cockpit-quick-action cockpit-quick-action--active' : 'cockpit-quick-action'}
-          disabled={action.disabled}
-          aria-pressed={action.active}
-          onClick={action.onClick}
-          key={action.id}
-        >
-          <span className="cockpit-quick-action__icon" aria-hidden="true">{action.icon ?? '•'}</span>
+      {actions.map((action) => (
+        <button type="button" onClick={action.onClick} key={action.id}>
+          <Icon name={action.icon} size={24} />
           <span>{action.label}</span>
         </button>
       ))}
@@ -133,7 +94,7 @@ export interface SideMenuItem {
   id: string
   label: string
   subtitle?: string
-  icon?: string
+  icon: IconName
   danger?: boolean
   state?: string
   onSelect: () => void
@@ -142,64 +103,52 @@ export interface SideMenuItem {
 export interface SideMenuSection {
   id: string
   label: string
+  hint?: string
   items: SideMenuItem[]
 }
 
 export interface SideMenuProps {
   open: boolean
   onClose: () => void
-  items?: SideMenuItem[]
-  sections?: SideMenuSection[]
-  vehicleName?: string
+  sections: SideMenuSection[]
+  vehicleName: string
 }
 
-export function SideMenu({ open, onClose, items, sections, vehicleName = 'Duster Journey' }: SideMenuProps) {
-  const defaults: SideMenuItem[] = [
-    { id: 'settings', label: 'Ajustes', icon: icons.settings, onSelect: () => undefined },
-    { id: 'history', label: 'Historial', icon: icons.history, onSelect: () => undefined },
-    { id: 'backup', label: 'Copia de seguridad', icon: icons.backup, onSelect: () => undefined },
-    { id: 'emergency', label: 'Emergencia', icon: icons.emergency, onSelect: () => undefined },
-  ]
-
+export function SideMenu({ open, onClose, sections, vehicleName }: SideMenuProps) {
   if (!open) return null
   return (
     <div className="cockpit-drawer-layer">
       <button type="button" className="cockpit-scrim" onClick={onClose} aria-label="Cerrar menú" />
       <aside className="cockpit-side-menu" aria-label="Menú principal">
         <div className="cockpit-side-menu__head">
-          <span className="cockpit-header__mark" aria-hidden="true">D</span>
-          <div><small>Vehículo actual</small><strong>{vehicleName}</strong></div>
-          <button type="button" className="cockpit-icon-button" onClick={onClose} aria-label="Cerrar menú">×</button>
+          <span className="cockpit-header__mark"><Icon name="car" /></span>
+          <div><strong>Menú</strong><small>{vehicleName}</small></div>
+          <button type="button" className="cockpit-icon-button" onClick={onClose} aria-label="Cerrar menú"><Icon name="close" /></button>
         </div>
-        <p className="cockpit-side-menu__intro">Elige una herramienta. Las funciones de averías necesitan conectar el adaptador OBD.</p>
         <nav>
-          {(sections ?? [{ id: 'main', label: '', items: items ?? defaults }]).map((section) => (
+          {sections.map((section) => (
             <section className="cockpit-side-menu__section" key={section.id}>
-              {section.label && <h2>{section.label}</h2>}
+              <h2>{section.label}{section.hint && <small>{section.hint}</small>}</h2>
               {section.items.map((item) => (
                 <button className={item.danger ? 'cockpit-side-menu__item cockpit-side-menu__item--danger' : 'cockpit-side-menu__item'} type="button" key={item.id} onClick={() => { item.onSelect(); onClose() }}>
-                  <span className="cockpit-side-menu__item-icon" aria-hidden="true">{item.icon ?? '•'}</span>
-                  <span className="cockpit-side-menu__item-copy"><strong>{item.label}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span>
-                  {item.state && <span className="cockpit-side-menu__item-state">{item.state}</span>}
+                  <Icon name={item.icon} />
+                  <span className="cockpit-side-menu__copy"><strong>{item.label}</strong>{item.subtitle && <small>{item.subtitle}</small>}</span>
+                  {item.state && <span className="cockpit-side-menu__state">{item.state}</span>}
                 </button>
               ))}
             </section>
           ))}
         </nav>
-        <p className="cockpit-side-menu__version">Cockpit React · Menú migrado</p>
       </aside>
     </div>
   )
 }
 
-export function ToolDialog({ title, text, onClose }: { title: string; text: string; onClose: () => void }) {
+export function ToolDialog({ title, text, icon = 'info', danger, onClose }: { title: string; text: string; icon?: IconName; danger?: boolean; onClose: () => void }) {
   return (
-    <div className="cockpit-dialog-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="cockpit-dialog" role="dialog" aria-modal="true" aria-labelledby="cockpit-dialog-title">
-        <h2 id="cockpit-dialog-title">{title}</h2>
-        <p>{text}</p>
-        <button type="button" className="cockpit-button" onClick={onClose}>Cerrar</button>
-      </section>
-    </div>
+    <DialogFrame title={title} icon={icon} danger={danger} onClose={onClose}>
+      <p>{text}</p>
+      <button type="button" className="cockpit-button" onClick={onClose}>Cerrar</button>
+    </DialogFrame>
   )
 }

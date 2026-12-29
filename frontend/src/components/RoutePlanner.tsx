@@ -1,5 +1,7 @@
 import { useEffect, useId, useState, type FormEvent } from 'react'
 import type { Coordinate } from '../features/map/types'
+import { DialogFrame } from './DialogFrame'
+import { Icon } from './Icon'
 
 export interface DemoLocation {
   label: string
@@ -96,7 +98,7 @@ function LocationSearch({ label, value, selected, onChange, onSelect }: {
     <div className="cockpit-location-search">
       <label htmlFor={id}>{label}</label>
       <div className="cockpit-location-search__field">
-        <span aria-hidden="true">⌕</span>
+        <Icon name="search" size={18} />
         <input id={id} value={value} onChange={(event) => onChange(event.target.value)} onFocus={() => setFocused(true)} onBlur={() => window.setTimeout(() => setFocused(false), 150)} autoComplete="off" role="combobox" aria-expanded={open} aria-controls={`${id}-results`} placeholder="Calle, lugar o negocio" required />
         {searching && <i aria-label="Buscando" />}
       </div>
@@ -136,18 +138,19 @@ export function RoutePlanner({ fromLabel, toLabel, onClose, onApply }: {
   }
 
   return (
-    <div className="cockpit-dialog-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !loading) onClose() }}>
-      <form className="cockpit-dialog cockpit-route-planner" role="dialog" aria-modal="true" aria-labelledby="route-planner-title" onSubmit={submit}>
-        <div className="cockpit-route-planner__head"><div><small>Direcciones y negocios reales</small><h2 id="route-planner-title">Elegir recorrido</h2></div><button type="button" className="cockpit-icon-button" onClick={onClose} disabled={loading} aria-label="Cerrar">×</button></div>
-        <LocationSearch label="Origen" value={from} selected={fromLocation} onChange={(value) => { setFrom(value); setFromLocation(null) }} onSelect={(location) => { setFrom(location.label); setFromLocation(location) }} />
-        <button className="cockpit-route-planner__gps" type="button" onClick={() => { setFrom('Ubicación actual'); setFromLocation(null) }}>⌖ Usar mi ubicación actual</button>
-        <button className="cockpit-route-planner__swap" type="button" aria-label="Intercambiar origen y destino" onClick={() => { const oldFrom = from; const oldFromLocation = fromLocation; setFrom(to); setFromLocation(toLocation); setTo(oldFrom); setToLocation(oldFromLocation) }}>⇅ Intercambiar</button>
-        <LocationSearch label="Destino" value={to} selected={toLocation} onChange={(value) => { setTo(value); setToLocation(null) }} onSelect={(location) => { setTo(location.label); setToLocation(location) }} />
-        <div className="cockpit-route-planner__presets">{LOCATIONS.slice(2, 7).map((location) => <button type="button" key={location.label} onClick={() => { setTo(location.label); setToLocation(location) }}>{location.label}</button>)}</div>
-        {error && <p className="cockpit-route-planner__error" role="alert">{error}</p>}
-        <button className="cockpit-button" type="submit" disabled={loading}>{loading ? 'Calculando por carretera…' : 'Usar esta ruta'}</button>
+    <DialogFrame title="Elegir recorrido" eyebrow="Direcciones y negocios reales" icon="route" className="cockpit-route-planner" closeLabel="Cerrar" onClose={() => { if (!loading) onClose() }}>
+      <form onSubmit={submit}>
+        <div className="cockpit-route-planner__fields">
+          <LocationSearch label="Origen" value={from} selected={fromLocation} onChange={(value) => { setFrom(value); setFromLocation(null) }} onSelect={(location) => { setFrom(location.label); setFromLocation(location) }} />
+          <button className="cockpit-chip-button" type="button" onClick={() => { setFrom('Ubicación actual'); setFromLocation(null) }}><Icon name="locate" size={16} />Usar mi ubicación actual</button>
+          <LocationSearch label="Destino" value={to} selected={toLocation} onChange={(value) => { setTo(value); setToLocation(null) }} onSelect={(location) => { setTo(location.label); setToLocation(location) }} />
+          <button className="cockpit-icon-button cockpit-route-planner__swap" type="button" aria-label="Intercambiar origen y destino" onClick={() => { const oldFrom = from; const oldFromLocation = fromLocation; setFrom(to); setFromLocation(toLocation); setTo(oldFrom); setToLocation(oldFromLocation) }}><Icon name="swap" /></button>
+        </div>
+        <div className="cockpit-route-planner__presets">{LOCATIONS.slice(2, 7).map((location) => <button className="cockpit-chip-button" type="button" key={location.label} onClick={() => { setTo(location.label); setToLocation(location) }}>{location.label}</button>)}</div>
+        {error && <p className="cockpit-dialog__error" role="alert">{error}</p>}
+        <button className="cockpit-button" type="submit" disabled={loading}><Icon name="route" size={20} />{loading ? 'Calculando por carretera…' : 'Usar esta ruta'}</button>
         <p className="cockpit-route-planner__source">Búsqueda: OpenStreetMap · Ruta: OSRM</p>
       </form>
-    </div>
+    </DialogFrame>
   )
 }

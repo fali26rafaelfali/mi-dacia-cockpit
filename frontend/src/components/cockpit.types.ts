@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import type { IconName } from './Icon'
 
 export type CockpitTab = 'drive' | 'trip' | 'engine'
 export type VehicleAlertLevel = 'info' | 'warning' | 'critical'
@@ -16,7 +16,7 @@ export interface StatusItem {
   label: string
   value: string
   state?: SystemState
-  icon?: ReactNode
+  icon: IconName
 }
 
 export interface TripData {

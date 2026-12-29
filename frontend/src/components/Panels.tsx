@@ -1,11 +1,27 @@
 import type { DiagnosticItem, StatusItem, SystemState, TripData, VehicleAlert } from './cockpit.types'
+import { decimal } from '../core/format'
+import { Car3D } from '../features/map/Car3D'
 import type { RouteLane } from '../features/map/types'
+import { Icon, type IconName } from './Icon'
 
 const stateLabels: Record<SystemState, string> = {
   ok: 'Correcto',
   warning: 'Atención',
   error: 'Error',
   offline: 'Sin conexión',
+}
+
+const NO_DATA = '–'
+
+/** Un dato: icono y nombre arriba, cifra debajo y, si tiene escala, una barra. */
+function Tile({ icon, label, value, unit, ratio, wide = false }: { icon: IconName; label: string; value: string; unit?: string; ratio?: number; wide?: boolean }) {
+  return (
+    <div className={wide ? 'cockpit-tile cockpit-tile--wide' : 'cockpit-tile'}>
+      <span><Icon name={icon} size={16} />{label}</span>
+      <strong>{value}{unit && value !== NO_DATA && <em> {unit}</em>}</strong>
+      {ratio !== undefined && <i className="cockpit-bar"><b style={{ width: `${Math.min(Math.max(ratio, 0), 1) * 100}%` }} /></i>}
+    </div>
+  )
 }
 
 export interface VehicleStatusProps {
@@ -15,8 +31,6 @@ export interface VehicleStatusProps {
   batteryVoltage?: number
   tirePressureBar?: number[]
   alerts?: VehicleAlert[]
-  speedKmh?: number
-  rpm?: number
   coolantC?: number
   tripKm?: number
 }
@@ -28,38 +42,35 @@ export function VehicleStatus({
   batteryVoltage,
   tirePressureBar = [2.3, 2.3, 2.2, 2.2],
   alerts = [],
-  speedKmh = 0,
-  rpm,
   coolantC,
   tripKm = 0,
 }: VehicleStatusProps) {
-  const fuel = fuelPercent === undefined ? 0 : Math.min(Math.max(fuelPercent, 0), 100)
   const engineAvailable = dataMode !== 'gps'
-  const show = (number: number | undefined, unit: string, decimals = 0) => engineAvailable && number !== undefined ? `${number.toFixed(decimals)} ${unit}` : '–'
+  const fuel = engineAvailable && fuelPercent !== undefined ? Math.min(Math.max(fuelPercent, 0), 100) : undefined
+  const show = (number: number | undefined, decimals = 0) => engineAvailable && number !== undefined ? decimal(number, decimals) : NO_DATA
   return (
     <section className="cockpit-card cockpit-vehicle-status" aria-labelledby="vehicle-status-title">
       <div className="cockpit-card__heading">
-        <div><small>Resumen</small><h2 id="vehicle-status-title">Estado del vehículo</h2></div>
+        <h2 id="vehicle-status-title">Estado del coche</h2>
         <span className={alerts.length ? 'cockpit-badge cockpit-badge--warning' : 'cockpit-badge cockpit-badge--ok'}>
-          {alerts.length ? `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD REAL' : engineAvailable ? 'Todo correcto' : 'GPS REAL'}
+          {alerts.length ? `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD real' : engineAvailable ? 'Todo correcto' : 'GPS real'}
         </span>
       </div>
-      <div className="cockpit-fuel">
+      <Car3D />
+      <div className={fuel !== undefined && fuel < 15 ? 'cockpit-fuel cockpit-fuel--low' : 'cockpit-fuel'}>
         <div className="cockpit-fuel__meta">
-          <span>Combustible</span><strong>{engineAvailable && fuelPercent !== undefined ? `${Math.round(fuel)}%` : '–'}</strong>
+          <span><Icon name="fuel" size={18} />Combustible</span><strong>{fuel === undefined ? NO_DATA : `${Math.round(fuel)} %`}</strong>
         </div>
-        <div className="cockpit-progress" role="progressbar" aria-label="Nivel de combustible" aria-valuenow={fuel} aria-valuemin={0} aria-valuemax={100}>
-          <span style={{ width: `${engineAvailable && fuelPercent !== undefined ? fuel : 0}%` }} />
+        <div className="cockpit-bar" role="progressbar" aria-label="Nivel de combustible" aria-valuenow={fuel ?? 0} aria-valuemin={0} aria-valuemax={100}>
+          <b style={{ width: `${fuel ?? 0}%` }} />
         </div>
-        <p><strong>{engineAvailable && fuelPercent !== undefined ? `${rangeKm} km` : 'Sin lectura'}</strong> {engineAvailable && fuelPercent !== undefined ? 'de autonomía estimada' : 'de combustible por OBD'}</p>
+        <p><strong>{fuel === undefined ? 'Sin lectura' : `${rangeKm} km`}</strong> {fuel === undefined ? 'de combustible por OBD' : 'de autonomía estimada'}</p>
       </div>
-      <div className="cockpit-status-grid">
-        <div><span>Batería</span><strong>{show(batteryVoltage, 'V', 1)}</strong></div>
-        <div><span>Neumáticos</span><strong>{dataMode === 'demo' ? `${Math.min(...tirePressureBar).toFixed(1)} bar` : '–'}</strong></div>
-        <div><span>Velocidad</span><strong>{Math.round(speedKmh)} km/h</strong></div>
-        <div><span>Motor</span><strong>{show(rpm, 'rpm')}</strong></div>
-        <div><span>Refrigerante</span><strong>{show(coolantC, '°C')}</strong></div>
-        <div><span>Viaje</span><strong>{tripKm.toFixed(1)} km</strong></div>
+      <div className="cockpit-tiles cockpit-status-grid">
+        <Tile icon="road" label="Viaje" value={decimal(tripKm)} unit="km" />
+        <Tile icon="thermometer" label="Refrigerante" value={show(coolantC)} unit="°C" />
+        <Tile icon="battery" label="Batería" value={show(batteryVoltage, 1)} unit="V" />
+        <Tile icon="tire" label="Neumáticos" value={dataMode === 'demo' ? decimal(Math.min(...tirePressureBar)) : NO_DATA} unit="bar" />
       </div>
       {alerts.length > 0 && (
         <ul className="cockpit-alert-list">
@@ -77,54 +88,47 @@ export function VehicleStatus({
 export interface DriveHudProps {
   /** Sustituye a la indicación de giro cuando no se puede guiar. */
   notice?: { title: string; detail: string }
-  roadName?: string
-  instruction?: string
-  distanceLabel?: string
-  arrow?: string
-  destination?: string
-  distanceToTurnKm?: number
-  arrivalTime?: string
-  remainingKm?: number
-  heading?: string
+  instruction: string
+  /** «En 40 metros», «Durante 2 kilómetros»… */
+  distanceLabel: string
+  arrow: string
+  destination: string
+  arrivalTime: string
+  remainingKm: number
+  headingDeg: number
   lanes?: RouteLane[]
 }
 
-const laneArrow = (indications: string[]) => {
-  const value = indications.join(' ')
-  if (value.includes('uturn')) return '↶'
-  if (value.includes('left')) return value.includes('slight') ? '↖' : '←'
-  if (value.includes('right')) return value.includes('slight') ? '↗' : '→'
-  return '↑'
+const ARROW_ICONS: Record<string, IconName> = {
+  '↑': 'straight', '←': 'left', '→': 'right', '↖': 'slightLeft', '↗': 'slightRight', '↶': 'uturn', '⟳': 'roundabout', '●': 'flag',
 }
 
-export function DriveHud({
-  notice,
-  roadName = 'A-6 · Autovía del Noroeste',
-  instruction,
-  distanceLabel,
-  arrow = '↗',
-  destination = 'Destino',
-  distanceToTurnKm = 1.2,
-  arrivalTime = '18:42',
-  remainingKm = 34,
-  heading = 'NO',
-  lanes = [],
-}: DriveHudProps) {
+const laneIcon = (indications: string[]): IconName => {
+  const value = indications.join(' ')
+  if (value.includes('uturn')) return 'uturn'
+  if (value.includes('left')) return value.includes('slight') ? 'slightLeft' : 'left'
+  if (value.includes('right')) return value.includes('slight') ? 'slightRight' : 'right'
+  return 'straight'
+}
+
+const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
+const compassPoint = (degrees: number) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8]
+
+export function DriveHud({ notice, instruction, distanceLabel, arrow, destination, arrivalTime, remainingKm, headingDeg, lanes = [] }: DriveHudProps) {
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
-      <div className="cockpit-drive-hud__route">
-        <span className="cockpit-route-arrow" aria-hidden="true">{notice ? '!' : arrow}</span>
-        <div><small>{notice ? notice.detail : distanceLabel ? `En ${distanceLabel}${roadName ? ` · ${roadName}` : ''}` : `En ${distanceToTurnKm.toLocaleString('es-ES')} km`}</small><h2 id="route-title">{notice?.title ?? instruction ?? roadName}</h2></div>
-        <span className="cockpit-compass">{heading}</span>
+      <div className={notice ? 'cockpit-turn cockpit-turn--notice' : 'cockpit-turn'}>
+        <span className="cockpit-turn__arrow"><Icon name={notice ? 'alert' : ARROW_ICONS[arrow] ?? 'straight'} size={34} /></span>
+        <div className="cockpit-turn__text"><small>{notice?.detail ?? distanceLabel}</small><h2 id="route-title">{notice?.title ?? instruction}</h2></div>
+        {!notice && lanes.length > 0 && <div className="cockpit-lanes" aria-label="Carriles recomendados">
+          {lanes.map((lane, index) => <span className={lane.valid ? 'is-valid' : ''} key={`${lane.indications.join('-')}-${index}`}><Icon name={laneIcon(lane.indications)} size={20} /></span>)}
+        </div>}
       </div>
-      {!notice && lanes.length > 0 && <div className="cockpit-lanes" aria-label="Carriles recomendados">
-        <small>CARRILES</small>
-        <div>{lanes.map((lane, index) => <span className={lane.valid ? 'is-valid' : ''} key={`${lane.indications.join('-')}-${index}`}>{laneArrow(lane.indications)}</span>)}</div>
-      </div>}
-      <div className="cockpit-drive-hud__footer">
-        <span><small>Destino</small><strong>{destination}</strong></span>
+      <div className="cockpit-eta">
         <span><small>Llegada</small><strong>{arrivalTime}</strong></span>
-        <span><small>Restantes</small><strong>{remainingKm} km</strong></span>
+        <span><small>Restantes</small><strong>{decimal(remainingKm)} km</strong></span>
+        <span><small>Destino</small><strong>{destination}</strong></span>
+        <span><small>Rumbo</small><strong>{compassPoint(headingDeg)} {Math.round(headingDeg)}°</strong></span>
       </div>
     </section>
   )
@@ -141,25 +145,29 @@ export function TripPanel({ trip, onReset, dataMode = 'demo' }: TripPanelProps) 
   const hours = Math.floor(totalSeconds / 3600)
   const minutes = Math.floor((totalSeconds % 3600) / 60)
   const seconds = totalSeconds % 60
+  const demo = dataMode === 'demo'
   return (
-    <section className="cockpit-card cockpit-metric-panel">
-      <div className="cockpit-card__heading"><div><small>Desde la salida · {dataMode === 'demo' ? 'DEMO' : dataMode === 'obd' ? 'GPS + OBD REAL' : 'GPS REAL'}</small><h2>Viaje actual</h2></div>{onReset && <button className="cockpit-panel-reset" type="button" onClick={onReset}>Reiniciar</button>}</div>
-      <div className="cockpit-metrics">
-        <div><strong>{trip.distanceKm.toFixed(1)}</strong><span>km recorridos</span></div>
-        <div><strong>{hours ? `${hours}h ` : ''}{minutes}m {String(seconds).padStart(2, '0')}s</strong><span>duración</span></div>
-        <div><strong>{trip.averageKmh}</strong><span>km/h media</span></div>
-        <div><strong>{Math.round(trip.maxSpeedKmh ?? 0)}</strong><span>km/h máxima</span></div>
-        <div><strong>{dataMode === 'demo' ? trip.consumptionL100Km.toFixed(1) : '–'}</strong><span>l/100 km</span></div>
-        <div><strong>{dataMode === 'demo' ? `${(trip.costEuro ?? 0).toFixed(2)} €` : '–'}</strong><span>coste estimado</span></div>
+    <section className="cockpit-card">
+      <div className="cockpit-card__heading">
+        <div><h2>Viaje actual</h2><small>{demo ? 'Datos de demostración' : dataMode === 'obd' ? 'GPS y OBD reales' : 'GPS real'}</small></div>
+        {onReset && <button className="cockpit-chip-button" type="button" onClick={onReset}><Icon name="reset" size={16} />Reiniciar</button>}
       </div>
-      <h3 className="cockpit-panel-subtitle">Rendimiento</h3>
-      <div className="cockpit-metrics cockpit-metrics--compact">
-        <div><strong>{trip.gear ?? '–'}</strong><span>marcha estimada</span></div>
-        <div><strong>{trip.headingDeg === undefined ? '–' : `${Math.round(trip.headingDeg)}°`}</strong><span>rumbo GPS</span></div>
-        <div><strong>{trip.altitudeM === undefined ? '–' : Math.round(trip.altitudeM)}</strong><span>altitud m</span></div>
-        <div><strong>{trip.gradePercent === undefined ? '–' : trip.gradePercent.toFixed(1)}</strong><span>pendiente %</span></div>
+      <div className="cockpit-tiles">
+        <Tile icon="road" label="Distancia" value={decimal(trip.distanceKm)} unit="km" />
+        <Tile icon="clock" label="Duración" value={`${hours ? `${hours}h ` : ''}${minutes}m ${String(seconds).padStart(2, '0')}s`} />
+        <Tile icon="gauge" label="Media" value={String(trip.averageKmh)} unit="km/h" />
+        <Tile icon="activity" label="Máxima" value={String(Math.round(trip.maxSpeedKmh ?? 0))} unit="km/h" />
+        <Tile icon="fuel" label="Consumo" value={demo ? decimal(trip.consumptionL100Km) : NO_DATA} unit="l/100" />
+        <Tile icon="euro" label="Coste" value={demo ? decimal(trip.costEuro ?? 0, 2) : NO_DATA} unit="€" />
       </div>
-      <div className="cockpit-eco-row"><span>Conducción eco</span><strong>{dataMode === 'demo' ? `${Math.round(trip.ecoScore ?? 100)}/100` : 'Requiere OBD'}</strong></div>
+      <h3>Conducción</h3>
+      <div className="cockpit-tiles">
+        <Tile icon="gear" label="Marcha" value={trip.gear ?? NO_DATA} />
+        <Tile icon="compass" label="Rumbo" value={trip.headingDeg === undefined ? NO_DATA : `${Math.round(trip.headingDeg)}°`} />
+        <Tile icon="mountain" label="Altitud" value={trip.altitudeM === undefined ? NO_DATA : String(Math.round(trip.altitudeM))} unit="m" />
+        <Tile icon="slope" label="Pendiente" value={trip.gradePercent === undefined ? NO_DATA : decimal(trip.gradePercent)} unit="%" />
+        <Tile icon="leaf" label="Conducción eco" value={demo ? String(Math.round(trip.ecoScore ?? 100)) : NO_DATA} unit="/ 100" ratio={demo ? (trip.ecoScore ?? 100) / 100 : undefined} wide />
+      </div>
     </section>
   )
 }
@@ -170,13 +178,10 @@ export interface EnginePanelProps {
   oilC?: number
   instantConsumption?: number
   ecoScore?: number
-  rpm?: number
-  speedKmh?: number
   batteryVoltage?: number
   engineLoadPercent?: number
   throttlePercent?: number
   intakeC?: number
-  fuelPercent?: number
   averageConsumption?: number
   runtimeSeconds?: number
   onConnect?: () => void
@@ -184,31 +189,38 @@ export interface EnginePanelProps {
   obdError?: string | null
 }
 
-export function EnginePanel({ dataMode = 'demo', coolantC, oilC, instantConsumption, ecoScore, rpm, speedKmh = 0, batteryVoltage, engineLoadPercent, throttlePercent, intakeC, fuelPercent, averageConsumption, runtimeSeconds, onConnect, connectLabel = 'Conectar OBD para datos reales', obdError }: EnginePanelProps) {
-  const value = (number: number | undefined, suffix = '', decimals = 0) => dataMode !== 'gps' && number !== undefined ? `${number.toFixed(decimals)}${suffix}` : '–'
+export function EnginePanel({ dataMode = 'demo', coolantC, oilC, instantConsumption, ecoScore, batteryVoltage, engineLoadPercent, throttlePercent, intakeC, averageConsumption, runtimeSeconds, onConnect, connectLabel = 'Conectar OBD para datos reales', obdError }: EnginePanelProps) {
+  const known = (number: number | undefined) => dataMode === 'gps' ? undefined : number
+  const value = (number: number | undefined, decimals = 0) => {
+    const reading = known(number)
+    return reading === undefined ? NO_DATA : decimal(reading, decimals)
+  }
+  /** Barra solo si hay lectura; `from` y `to` son los extremos de la escala. */
+  const ratio = (number: number | undefined, from: number, to: number) => {
+    const reading = known(number)
+    return reading === undefined ? undefined : (reading - from) / (to - from)
+  }
   return (
-    <section className="cockpit-card cockpit-metric-panel">
-      <div className="cockpit-card__heading"><div><small>{dataMode === 'demo' ? 'Telemetría simulada' : dataMode === 'obd' ? 'Telemetría Bluetooth del vehículo' : 'GPS real · motor sin OBD'}</small><h2>Motor</h2></div><span className="cockpit-badge cockpit-badge--demo">{dataMode === 'demo' ? 'DEMO' : dataMode === 'obd' ? 'OBD REAL' : 'GPS'}</span></div>
-      <div className="cockpit-metrics">
-        <div><strong>{value(rpm)}</strong><span>rpm</span></div>
-        <div><strong>{Math.round(speedKmh)}</strong><span>km/h</span></div>
-        <div><strong>{value(coolantC, '°')}</strong><span>refrigerante</span></div>
-        <div><strong>{value(oilC, '°')}</strong><span>aceite</span></div>
-        <div><strong>{value(instantConsumption, '', 1)}</strong><span>l/100 km ahora</span></div>
-        <div><strong>{value(averageConsumption, '', 1)}</strong><span>l/100 km media</span></div>
+    <section className="cockpit-card">
+      <div className="cockpit-card__heading">
+        <div><h2>Motor</h2><small>{dataMode === 'demo' ? 'Datos de demostración' : dataMode === 'obd' ? 'Datos reales por Bluetooth' : 'Conecta el OBD para ver datos'}</small></div>
+        <span className={dataMode === 'obd' ? 'cockpit-badge cockpit-badge--ok' : 'cockpit-badge'}>{dataMode === 'demo' ? 'Demo' : dataMode === 'obd' ? 'OBD real' : 'Sin OBD'}</span>
       </div>
-      <h3 className="cockpit-panel-subtitle">Carga y alimentación</h3>
-      <div className="cockpit-metrics cockpit-metrics--compact">
-        <div><strong>{value(engineLoadPercent, '%')}</strong><span>carga motor</span></div>
-        <div><strong>{value(throttlePercent, '%')}</strong><span>acelerador</span></div>
-        <div><strong>{value(intakeC, '°')}</strong><span>aire admisión</span></div>
-        <div><strong>{value(batteryVoltage, ' V', 1)}</strong><span>batería</span></div>
-        <div><strong>{value(fuelPercent, '%')}</strong><span>combustible</span></div>
-        <div><strong>{value(runtimeSeconds === undefined ? undefined : runtimeSeconds / 60, 'm')}</strong><span>motor activo</span></div>
-      </div>
-      <div className="cockpit-eco-row"><span>Puntuación eco</span><strong>{value(ecoScore, '/100')}</strong></div>
       {obdError && <p className="cockpit-gps-error">{obdError}</p>}
-      {onConnect && <button className="cockpit-button cockpit-button--secondary" type="button" onClick={onConnect}>{connectLabel}</button>}
+      {onConnect && dataMode !== 'obd' && <button className="cockpit-button cockpit-button--secondary" type="button" onClick={onConnect}><Icon name="plug" size={20} />{connectLabel}</button>}
+      <div className="cockpit-tiles">
+        <Tile icon="thermometer" label="Refrigerante" value={value(coolantC)} unit="°C" ratio={ratio(coolantC, 40, 120)} />
+        <Tile icon="oil" label="Aceite" value={value(oilC)} unit="°C" ratio={ratio(oilC, 40, 140)} />
+        <Tile icon="engine" label="Carga motor" value={value(engineLoadPercent)} unit="%" ratio={ratio(engineLoadPercent, 0, 100)} />
+        <Tile icon="gauge" label="Acelerador" value={value(throttlePercent)} unit="%" ratio={ratio(throttlePercent, 0, 100)} />
+        <Tile icon="fuel" label="Gasto ahora" value={value(instantConsumption, 1)} unit="l/100" />
+        <Tile icon="activity" label="Gasto medio" value={value(averageConsumption, 1)} unit="l/100" />
+        <Tile icon="air" label="Admisión" value={value(intakeC)} unit="°C" />
+        <Tile icon="battery" label="Batería" value={value(batteryVoltage, 1)} unit="V" />
+        <Tile icon="clock" label="Motor activo" value={value(runtimeSeconds === undefined ? undefined : runtimeSeconds / 60)} unit="min" />
+        <Tile icon="leaf" label="Eco" value={value(ecoScore)} unit="/ 100" />
+      </div>
+      {onConnect && dataMode === 'obd' && <button className="cockpit-button cockpit-button--secondary" type="button" onClick={onConnect}><Icon name="plug" size={20} />{connectLabel}</button>}
     </section>
   )
 }
@@ -241,20 +253,10 @@ export function DiagnosticsPanel({ items, lastCheck = 'Ahora', onRunDiagnostics 
   )
 }
 
-export interface StatusStripProps {
-  items: StatusItem[]
-}
-
-export function StatusStrip({ items }: StatusStripProps) {
+export function StatusStrip({ items }: { items: StatusItem[] }) {
   return (
     <div className="cockpit-status-strip" aria-label="Indicadores rápidos">
-      {items.map((item) => (
-        <div key={item.id}>
-          {item.icon && <span aria-hidden="true">{item.icon}</span>}
-          <small>{item.label}</small>
-          <strong>{item.value}</strong>
-        </div>
-      ))}
+      {items.map((item) => <div key={item.id}><Icon name={item.icon} size={18} /><small>{item.label}</small><strong>{item.value}</strong></div>)}
     </div>
   )
 }

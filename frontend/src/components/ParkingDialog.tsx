@@ -5,6 +5,8 @@ import type { Parking } from '../core/types'
 import { formatNavigationDistance } from '../features/map/navigation'
 import { distanceBetween } from '../features/map/route'
 import { useMeasuredPosition } from '../hooks/useMeasuredPosition'
+import { DialogFrame } from './DialogFrame'
+import { Icon } from './Icon'
 
 const FRESH_MS = 30_000
 
@@ -40,9 +42,7 @@ export function ParkingDialog({ lastKnown, onClose }: { lastKnown: KnownPosition
     : searching ? 'Buscando GPS…' : 'Sin señal GPS: ahora no se puede guardar la posición.'
 
   return (
-    <div className="cockpit-dialog-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-      <section className="cockpit-dialog cockpit-parking-dialog" role="dialog" aria-modal="true" aria-labelledby="parking-title">
-        <h2 id="parking-title">¿Dónde aparqué?</h2>
+    <DialogFrame title="¿Dónde aparqué?" icon="parking" onClose={onClose}>
         {parking ? <>
           <p>
             Guardado el {formatDate(parking.parkedAt)}.{' '}
@@ -51,14 +51,13 @@ export function ParkingDialog({ lastKnown, onClose }: { lastKnown: KnownPosition
               : `Precisión: ±${Math.round(parking.location.accuracy)} m.`}
             {current && ` Estás a ${formatNavigationDistance(distanceBetween([current.longitude, current.latitude], [parking.location.longitude, parking.location.latitude]))} en línea recta.`}
           </p>
-          <a className="cockpit-button" href={`https://www.google.com/maps/dir/?api=1&destination=${parking.location.latitude},${parking.location.longitude}&travelmode=walking`} target="_blank" rel="noreferrer">Cómo llegar andando</a>
+          <a className="cockpit-button" href={`https://www.google.com/maps/dir/?api=1&destination=${parking.location.latitude},${parking.location.longitude}&travelmode=walking`} target="_blank" rel="noreferrer"><Icon name="pin" size={20} />Cómo llegar andando</a>
         </> : <p>Todavía no has guardado dónde está el coche.</p>}
-        <p className="cockpit-parking-dialog__gps" role="status">{notice || gps}</p>
+        <p className="cockpit-dialog__note" role="status">{notice || gps}</p>
         <button type="button" className={parking ? 'cockpit-button cockpit-button--secondary' : 'cockpit-button'} disabled={!current} onClick={save}>
           {parking ? 'Guardar aquí y reemplazar la anterior' : 'Guardar aquí'}
         </button>
         <button type="button" className="cockpit-button cockpit-button--secondary" onClick={onClose}>Cerrar</button>
-      </section>
-    </div>
+    </DialogFrame>
   )
 }

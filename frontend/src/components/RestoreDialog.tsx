@@ -1,6 +1,8 @@
 import { useRef, useState } from 'react'
 import { formatKm } from '../core/format'
 import { applyRestore, parseBackup, planRestore, type Backup, type RestorePlan } from '../features/backup/backup'
+import { DialogFrame } from './DialogFrame'
+import { Icon } from './Icon'
 
 /** Una copia real ocupa como mucho unos pocos MB: evita cargar un vídeo elegido por error. */
 const MAX_FILE_BYTES = 20 * 1024 * 1024
@@ -52,12 +54,11 @@ export function RestoreDialog({ onRestored, onClose }: { onRestored: () => void;
   }
 
   const chooseButton = (label: string, secondary: boolean) =>
-    <button type="button" className={secondary ? 'cockpit-button cockpit-button--secondary' : 'cockpit-button'} onClick={() => inputRef.current?.click()}>{label}</button>
+    <button type="button" className={secondary ? 'cockpit-button cockpit-button--secondary' : 'cockpit-button'} onClick={() => inputRef.current?.click()}><Icon name="file" size={20} />{label}</button>
   const lines = step.name === 'confirm' ? describe(step.plan) : []
 
-  return <div className="cockpit-dialog-layer" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget) onClose() }}>
-    <section className="cockpit-dialog cockpit-parking-dialog cockpit-restore-dialog" role="dialog" aria-modal="true" aria-labelledby="restore-title">
-      <h2 id="restore-title">Restaurar copia</h2>
+  return (
+    <DialogFrame title="Restaurar copia" icon="restore" onClose={onClose}>
       {/* Sin filtro de tipo: algunos Android no reconocen los .json y no dejarían elegir la copia. */}
       <input ref={inputRef} type="file" hidden aria-label="Archivo de copia" onChange={(event) => {
         const file = event.target.files?.[0]
@@ -66,7 +67,7 @@ export function RestoreDialog({ onRestored, onClose }: { onRestored: () => void;
       }} />
       {step.name === 'choose' && <>
         <p>Elige el archivo que descargaste con «Copia de seguridad». Verás lo que se va a recuperar antes de cambiar nada.</p>
-        {step.error && <p className="cockpit-restore-dialog__error" role="alert">{step.error}</p>}
+        {step.error && <p className="cockpit-dialog__error" role="alert">{step.error}</p>}
         {chooseButton('Elegir archivo', false)}
       </>}
       {step.name === 'confirm' && <>
@@ -74,12 +75,12 @@ export function RestoreDialog({ onRestored, onClose }: { onRestored: () => void;
         {lines.length > 0
           ? <><ul>{lines.map((line) => <li key={line}>{line}</li>)}</ul><p>No se borra ningún viaje de esta tablet.</p></>
           : <p>Esta tablet ya tiene todo lo que se puede recuperar de esta copia.</p>}
-        {step.plan.damaged > 0 && <p className="cockpit-restore-dialog__error">{plural(step.plan.damaged, 'viaje de la copia está dañado y no se puede', 'viajes de la copia están dañados y no se pueden')} recuperar.</p>}
+        {step.plan.damaged > 0 && <p className="cockpit-dialog__error">{plural(step.plan.damaged, 'viaje de la copia está dañado y no se puede', 'viajes de la copia están dañados y no se pueden')} recuperar.</p>}
         {lines.length > 0 && <button type="button" className="cockpit-button" onClick={() => restore(step.backup)}>Restaurar</button>}
         {chooseButton('Elegir otro archivo', true)}
       </>}
       {step.name === 'done' && <p role="status">Copia restaurada.{step.trips > 0 && ` ${plural(step.trips, 'viaje añadido', 'viajes añadidos')} a «Historial de viajes».`}</p>}
       <button type="button" className="cockpit-button cockpit-button--secondary" onClick={onClose}>{step.name === 'done' ? 'Cerrar' : 'Cancelar'}</button>
-    </section>
-  </div>
+    </DialogFrame>
+  )
 }

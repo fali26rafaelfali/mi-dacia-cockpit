@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { buildDriveRoute } from './route'
-import { formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
+import { carriedStage, formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
 
 test('describe una rotonda con número de salida y distancia profesional', () => {
   const route = buildDriveRoute([[-5.45, 36.14], [-5.44, 36.145], [-5.43, 36.15]], 'osrm', [
@@ -79,6 +79,22 @@ test('no repite ni retrocede a avisos anteriores cuando oscila el GPS', () => {
   expect(shouldAnnounceGuidance('near', 'far')).toBe(false)
   expect(shouldAnnounceGuidance('near', 'now')).toBe(true)
   expect(shouldAnnounceGuidance('now', 'near')).toBe(false)
+})
+
+test('al cambiar de ruta solo calla el giro que acaba de decir', () => {
+  const turn = { distanceM: 30, coordinate: [-5.35, 36.17] as const, type: 'turn', modifier: 'left', roadName: 'Calle Sol' }
+  const last = { maneuver: turn, stage: 'now' as const, atMs: 100_000 }
+  // Misma esquina, aunque en la ruta nueva quede a otra distancia de la salida.
+  expect(carriedStage(last, { ...turn, distanceM: 12 }, 'now', 105_000)).toBe('now')
+  expect(carriedStage(last, turn, 'near', 105_000)).toBe('now')
+  expect(carriedStage({ ...last, stage: 'near' }, turn, 'now', 105_000)).toBe('near')
+  expect(carriedStage(null, turn, 'now', 105_000)).toBeUndefined()
+  expect(carriedStage(last, { ...turn, modifier: 'right' }, 'now', 105_000)).toBeUndefined()
+  expect(carriedStage(last, { ...turn, roadName: 'Calle Luna' }, 'now', 105_000)).toBeUndefined()
+  expect(carriedStage(last, { ...turn, coordinate: [-5.351, 36.17] }, 'now', 105_000)).toBeUndefined()
+  // Se lo pasó y vuelve a él: hay que decirlo otra vez.
+  expect(carriedStage(last, turn, 'far', 105_000)).toBeUndefined()
+  expect(carriedStage(last, turn, 'now', 131_000)).toBeUndefined()
 })
 
 test('calcula el tiempo restante con los tiempos del servicio de rutas', () => {

@@ -1,3 +1,4 @@
+import { distanceBetween } from './route'
 import type { DriveRoute, RouteManeuver } from './types'
 
 export interface NavigationInstruction {
@@ -19,6 +20,13 @@ export interface GuidancePresentation {
 export interface VoiceGuidance {
   stage: 'far' | 'near' | 'now'
   message: string
+}
+
+/** Último aviso de giro que ha dicho la voz. */
+export interface SpokenGuidance {
+  maneuver: RouteManeuver
+  stage: VoiceGuidance['stage']
+  atMs: number
 }
 
 const ordinal = (exit: number) => {
@@ -102,6 +110,18 @@ export function getVoiceGuidance(navigation: NavigationInstruction, currentRoad:
 export function shouldAnnounceGuidance(previous: VoiceGuidance['stage'] | undefined, next: VoiceGuidance['stage']): boolean {
   const order = { far: 0, near: 1, now: 2 }
   return previous === undefined || order[next] > order[previous]
+}
+
+/**
+ * Al cambiar de ruta, la fase ya dicha si el próximo giro es el que se acaba de anunciar.
+ * Caduca a los 30 s y no vale si el giro vuelve a estar lejos: quien se lo pasa y da la vuelta necesita oírlo otra vez.
+ */
+export function carriedStage(last: SpokenGuidance | null, maneuver: RouteManeuver, stage: VoiceGuidance['stage'], nowMs: number): VoiceGuidance['stage'] | undefined {
+  if (!last || nowMs - last.atMs > 30_000 || (stage === 'far' && last.stage !== 'far')) return undefined
+  const same = last.maneuver.type === maneuver.type && last.maneuver.modifier === maneuver.modifier
+    && last.maneuver.exit === maneuver.exit && last.maneuver.roadName === maneuver.roadName
+    && distanceBetween(last.maneuver.coordinate, maneuver.coordinate) < 20
+  return same ? last.stage : undefined
 }
 
 /** Segundos hasta el destino según el servicio de rutas (sin tráfico), o null si no los ha dado. */

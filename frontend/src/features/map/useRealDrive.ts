@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KnownPosition } from '../../core/emergency'
+import { cockpitStorage } from '../../core/storage'
+import type { TrackPoint } from '../../core/types'
 import { distanceBetween } from './route'
+import { recordTrack } from './track'
+import { archiveTrip } from './tripHistory'
 import { advanceTrip, type TripFix } from './tripMeter'
 import type { DemoDriveController, DriveRoute, DriveTelemetry, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
+
+/** Lo máximo que se puede perder si la tablet cierra la app de golpe. */
+const SAVE_EVERY_MS = 10_000
+/** Al volver a circular tras este tiempo parado empieza otro viaje. */
+const NEW_TRIP_AFTER_MS = 4 * 3_600_000
 
 interface UseRealDriveOptions {
   route: DriveRoute
@@ -13,8 +22,15 @@ interface UseRealDriveOptions {
 export interface RealDriveController extends DemoDriveController {
   supported: boolean
   hasFix: boolean
+  /** Archiva el viaje y empieza otro. Devuelve false, sin tocar nada, si no se ha podido guardar. */
+  reset: () => boolean
   /** Metros recorridos según el GPS; no cambian al recalcular la ruta. */
   tripM: number
+  /** Recorrido real desde el último reinicio, partido en tramos por las pausas. */
+  getTrack: () => TrackPoint[][]
+  maxSpeedKph: number
+  /** La tablet no deja guardar: el viaje se perdería al cerrar la app. */
+  saveFailed: boolean
   accuracyM: number | null
   altitudeM: number | null
   offRoute: boolean
@@ -37,6 +53,7 @@ interface RealState {
   offRoute: boolean
   error: string | null
   tripM: number
+  maxSpeedKph: number
   lastFixAt: number | null
   offRouteSince: number | null
 }
@@ -53,6 +70,7 @@ const initialState = (): RealState => ({
   offRoute: false,
   error: null,
   tripM: 0,
+  maxSpeedKph: 0,
   lastFixAt: null,
   offRouteSince: null,
 })
@@ -92,9 +110,12 @@ function geolocationError(error: GeolocationPositionError): string {
 }
 
 export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDriveController {
-  const stateRef = useRef<RealState>(initialState())
+  const [saved] = useState(() => cockpitStorage.loadActiveTrip())
+  const [saveFailed, setSaveFailed] = useState(false)
+  const stateRef = useRef<RealState>({ ...initialState(), tripM: saved?.tripM ?? 0, elapsedS: saved?.elapsedS ?? 0, maxSpeedKph: saved?.maxSpeedKph ?? 0 })
   const previousRawRef = useRef<{ coordinate: readonly [number, number]; timestamp: number } | null>(null)
   const tripAnchorRef = useRef<TripFix | null>(null)
+  const trackRef = useRef<TrackPoint[][]>(saved?.track ?? [])
   const watchRef = useRef<number | null>(null)
   const [telemetry, setTelemetry] = useState(() => telemetryFrom(route, stateRef.current))
   const [status, setStatus] = useState(() => stateRef.current)
@@ -119,18 +140,52 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     publish({ ...stateRef.current, playing: false, speedKph: 0 })
   }, [publish])
 
+  const startNewTrip = useCallback(() => {
+    const { tripM, elapsedS, maxSpeedKph } = stateRef.current
+    if (!archiveTrip({ tripM, elapsedS, maxSpeedKph, track: trackRef.current })) return false
+    tripAnchorRef.current = null
+    trackRef.current = []
+    cockpitStorage.saveActiveTrip(null)
+    setSaveFailed(false)
+    stateRef.current = { ...stateRef.current, tripM: 0, elapsedS: 0, maxSpeedKph: 0 }
+    return true
+  }, [])
+
   // Pone a cero el viaje sin parar el GPS ni la guía.
   const reset = useCallback(() => {
-    publish({ ...stateRef.current, tripM: 0, elapsedS: 0 })
-  }, [publish])
+    if (!startNewTrip()) return false
+    publish(stateRef.current)
+    return true
+  }, [publish, startNewTrip])
 
   const seek = useCallback(() => undefined, [])
+  const getTrack = useCallback(() => trackRef.current, [])
 
   useEffect(() => {
     // Una ruta nueva cambia la guía, no lo que ya se ha recorrido.
-    const { playing, tripM, elapsedS } = stateRef.current
-    publish({ ...initialState(), playing: enabled && playing, tripM, elapsedS })
+    const { playing, tripM, elapsedS, maxSpeedKph } = stateRef.current
+    publish({ ...initialState(), playing: enabled && playing, tripM, elapsedS, maxSpeedKph })
   }, [route, publish, enabled])
+
+  useEffect(() => {
+    if (!enabled || !status.playing) return
+    const save = () => {
+      if (!trackRef.current.length) return
+      const { tripM, elapsedS, maxSpeedKph } = stateRef.current
+      setSaveFailed(!cockpitStorage.saveActiveTrip({ tripM, elapsedS, maxSpeedKph, track: trackRef.current }))
+    }
+    // Android puede cerrar la app sin avisar en cuanto deja de verse.
+    const saveWhenHidden = () => { if (document.visibilityState === 'hidden') save() }
+    const timer = window.setInterval(save, SAVE_EVERY_MS)
+    document.addEventListener('visibilitychange', saveWhenHidden)
+    window.addEventListener('pagehide', save)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', saveWhenHidden)
+      window.removeEventListener('pagehide', save)
+      save()
+    }
+  }, [enabled, status.playing])
 
   useEffect(() => {
     if (!enabled || !status.playing || !('geolocation' in navigator)) {
@@ -150,22 +205,27 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       const derivedSpeed = previous && deltaS > 0 ? distanceBetween(previous.coordinate, coordinate) / deltaS * 3.6 : 0
       const measuredSpeed = position.coords.speed == null || position.coords.speed < 0 ? derivedSpeed : position.coords.speed * 3.6
       previousRawRef.current = { coordinate, timestamp: position.timestamp }
+      const speedKph = Math.min(220, Math.max(0, measuredSpeed))
+      const lastPoint = trackRef.current.at(-1)?.at(-1)
+      const isNewTrip = lastPoint !== undefined && position.timestamp - lastPoint[2] > NEW_TRIP_AFTER_MS && startNewTrip()
       const current = stateRef.current
       const now = Date.now()
       const trip = advanceTrip(tripAnchorRef.current, { coordinate, timestamp: position.timestamp, accuracyM, speedMps: position.coords.speed })
+      recordTrack(trackRef.current, tripAnchorRef.current, trip)
       tripAnchorRef.current = trip.anchor
       publish({
         ...current,
         coordinate,
         distanceM: Math.max(0, Math.min(route.distanceM, nearest.point.distanceM)),
-        speedKph: Math.min(220, Math.max(0, measuredSpeed)),
+        speedKph,
+        maxSpeedKph: Math.max(current.maxSpeedKph, speedKph),
         bearingDeg: position.coords.heading == null || Number.isNaN(position.coords.heading) ? nearest.point.bearingDeg : position.coords.heading,
         accuracyM,
         altitudeM: position.coords.altitude,
         offRoute,
         offRouteSince: offRoute ? current.offRouteSince ?? now : null,
         error: null,
-        elapsedS: current.elapsedS + deltaS,
+        elapsedS: isNewTrip ? 0 : current.elapsedS + deltaS,
         tripM: current.tripM + trip.addedM,
         lastFixAt: now,
       })
@@ -177,7 +237,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       if (watchRef.current !== null) navigator.geolocation.clearWatch(watchRef.current)
       watchRef.current = null
     }
-  }, [enabled, status.playing, route, publish])
+  }, [enabled, status.playing, route, publish, startNewTrip])
 
   useEffect(() => {
     if (enabled) play()
@@ -197,6 +257,9 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     supported,
     hasFix: status.lastFixAt !== null,
     tripM: status.tripM,
+    getTrack,
+    maxSpeedKph: status.maxSpeedKph,
+    saveFailed,
     accuracyM: status.accuracyM,
     altitudeM: status.altitudeM,
     offRoute: status.offRoute,

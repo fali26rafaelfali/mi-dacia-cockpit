@@ -15,7 +15,7 @@ type Step =
 
 const plural = (count: number, one: string, many: string) => count === 1 ? `1 ${one}` : `${count} ${many}`
 
-function describe({ trips, alreadyHere, parking, theme, wake, refuels, maintenance, settings, otherKeys }: RestorePlan) {
+function describe({ trips, alreadyHere, parking, theme, wake, refuels, maintenance, places, settings, otherKeys }: RestorePlan) {
   const lines: string[] = []
   if (trips.length) {
     const km = formatKm(trips.reduce((total, trip) => total + trip.tripM, 0))
@@ -23,6 +23,11 @@ function describe({ trips, alreadyHere, parking, theme, wake, refuels, maintenan
   }
   if (refuels.length) lines.push(`Se ${refuels.length === 1 ? 'añade' : 'añaden'} ${plural(refuels.length, 'repostaje', 'repostajes')}.`)
   if (maintenance) lines.push(`Mantenimiento: lo apuntado el ${formatShortDate(maintenance.updatedAt)}.`)
+  for (const [name, place] of [['Casa', places.home], ['Trabajo', places.work]] as const) {
+    if (place) lines.push(`${name}: ${[place.label, place.address].filter(Boolean).join(' · ')}.`)
+  }
+  if (places.replaced.length) lines.push(`${places.replaced.length === 1 ? 'Esa dirección sustituye' : 'Esas direcciones sustituyen'} a la que hay en esta tablet, que es más antigua.`)
+  if (places.recent.length) lines.push(`Se ${places.recent.length === 1 ? 'añade' : 'añaden'} ${plural(places.recent.length, 'destino reciente', 'destinos recientes')}.`)
   if (settings) lines.push(`Ajustes: voz ${settings.voiceEnabled ? 'activada' : 'desactivada'}, ${FUELS[settings.fuelType].label.replace(/^[DG](?=[a-zé])/, (letter) => letter.toLocaleLowerCase('es'))}, ${settings.speedWarningKph ? `aviso a ${settings.speedWarningKph} km/h` : 'sin aviso de velocidad'}.`)
   if (parking) lines.push(`Dónde aparcaste: la posición del ${new Date(parking.parkedAt).toLocaleString('es-ES', { day: 'numeric', month: 'long', hour: '2-digit', minute: '2-digit' })}.`)
   if (theme) lines.push(`Tema: ${theme === 'dark' ? 'oscuro' : theme === 'light' ? 'claro' : 'automático'}.`)

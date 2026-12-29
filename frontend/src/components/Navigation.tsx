@@ -16,7 +16,7 @@ export interface HeaderProps {
   time?: Date
   title?: string
   connected?: boolean
-  temperatureC?: number
+  statusLabel?: string
   profileName?: string
   onMenuClick?: () => void
 }
@@ -24,8 +24,8 @@ export interface HeaderProps {
 export function Header({
   time = new Date(),
   title = 'Mi Dacia',
-  connected = true,
-  temperatureC = 21,
+  connected = false,
+  statusLabel = 'Sin conexión',
   profileName = 'Conductor',
   onMenuClick,
 }: HeaderProps) {
@@ -48,9 +48,7 @@ export function Header({
       </div>
       <div className="cockpit-header__status" aria-label="Estado del vehículo">
         <span className={connected ? 'cockpit-dot cockpit-dot--ok' : 'cockpit-dot'} />
-        <span>{connected ? 'Vehículo conectado' : 'Sin conexión'}</span>
-        <span aria-hidden="true">•</span>
-        <span>{temperatureC} °C</span>
+        <span>{statusLabel}</span>
       </div>
       <time className="cockpit-header__time" dateTime={time.toISOString()}>{formattedTime}</time>
     </header>

@@ -75,6 +75,8 @@ export function VehicleStatus({
 }
 
 export interface DriveHudProps {
+  /** Sustituye a la indicación de giro cuando no se puede guiar. */
+  notice?: { title: string; detail: string }
   roadName?: string
   instruction?: string
   distanceLabel?: string
@@ -96,6 +98,7 @@ const laneArrow = (indications: string[]) => {
 }
 
 export function DriveHud({
+  notice,
   roadName = 'A-6 · Autovía del Noroeste',
   instruction,
   distanceLabel,
@@ -110,11 +113,11 @@ export function DriveHud({
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
       <div className="cockpit-drive-hud__route">
-        <span className="cockpit-route-arrow" aria-hidden="true">{arrow}</span>
-        <div><small>{distanceLabel ? `En ${distanceLabel}${roadName ? ` · ${roadName}` : ''}` : `En ${distanceToTurnKm.toLocaleString('es-ES')} km`}</small><h2 id="route-title">{instruction ?? roadName}</h2></div>
+        <span className="cockpit-route-arrow" aria-hidden="true">{notice ? '!' : arrow}</span>
+        <div><small>{notice ? notice.detail : distanceLabel ? `En ${distanceLabel}${roadName ? ` · ${roadName}` : ''}` : `En ${distanceToTurnKm.toLocaleString('es-ES')} km`}</small><h2 id="route-title">{notice?.title ?? instruction ?? roadName}</h2></div>
         <span className="cockpit-compass">{heading}</span>
       </div>
-      {lanes.length > 0 && <div className="cockpit-lanes" aria-label="Carriles recomendados">
+      {!notice && lanes.length > 0 && <div className="cockpit-lanes" aria-label="Carriles recomendados">
         <small>CARRILES</small>
         <div>{lanes.map((lane, index) => <span className={lane.valid ? 'is-valid' : ''} key={`${lane.indications.join('-')}-${index}`}>{laneArrow(lane.indications)}</span>)}</div>
       </div>}

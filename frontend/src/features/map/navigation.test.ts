@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { buildDriveRoute } from './route'
-import { formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
+import { formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
 
 test('describe una rotonda con número de salida y distancia profesional', () => {
   const route = buildDriveRoute([[-5.45, 36.14], [-5.44, 36.145], [-5.43, 36.15]], 'osrm', [
@@ -79,4 +79,21 @@ test('no repite ni retrocede a avisos anteriores cuando oscila el GPS', () => {
   expect(shouldAnnounceGuidance('near', 'far')).toBe(false)
   expect(shouldAnnounceGuidance('near', 'now')).toBe(true)
   expect(shouldAnnounceGuidance('now', 'near')).toBe(false)
+})
+
+test('calcula el tiempo restante con los tiempos del servicio de rutas', () => {
+  const route = buildDriveRoute([[-5.45, 36.14], [-5.43, 36.15]], 'osrm', [
+    { distanceM: 500, durationS: 100, name: 'Calle Real', type: 'depart', modifier: 'straight' },
+    { distanceM: 500, durationS: 20, name: 'A-7', type: 'turn', modifier: 'left' },
+    { distanceM: 0, durationS: 0, name: '', type: 'arrive', modifier: 'straight' },
+  ])
+  expect(getRemainingSeconds(route, 0)).toBeCloseTo(120)
+  expect(getRemainingSeconds(route, route.distanceM / 4)).toBeCloseTo(70)
+  expect(getRemainingSeconds(route, route.distanceM / 2)).toBeCloseTo(20)
+  expect(getRemainingSeconds(route, route.distanceM)).toBe(0)
+})
+
+test('no inventa un tiempo restante si el servicio no lo da', () => {
+  const route = buildDriveRoute([[-5.45, 36.14], [-5.43, 36.15]], 'fallback')
+  expect(getRemainingSeconds(route, 0)).toBeNull()
 })

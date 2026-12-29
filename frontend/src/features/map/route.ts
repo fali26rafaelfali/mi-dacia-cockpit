@@ -6,6 +6,7 @@ import type {
   Coordinate,
   DriveRoute,
   RoadClass,
+  RouteLegTime,
   RouteManeuver,
   RoutePoint,
 } from './types'
@@ -20,6 +21,7 @@ const clamp = (value: number, minimum: number, maximum: number) =>
 
 interface RoadStep {
   distanceM: number
+  durationS?: number
   name: string
   type: string
   modifier: string
@@ -196,12 +198,15 @@ export function buildDriveRoute(
   })
 
   applyAccelerationEnvelope(points)
-  let durationS = 0
-  for (let index = 1; index < points.length; index += 1) {
-    const gap = points[index].distanceM - points[index - 1].distanceM
-    const averageMps =
-      Math.max(2, (points[index].targetSpeedKph + points[index - 1].targetSpeedKph) / 7.2)
-    durationS += gap / averageMps
+  const legTimes: RouteLegTime[] = []
+  if (stepsDistance > 0 && roadSteps.every((step) => step.durationS !== undefined)) {
+    const scale = totalDistance / stepsDistance
+    let startM = 0
+    for (const step of roadSteps) {
+      const endM = startM + Math.max(0, step.distanceM) * scale
+      legTimes.push({ startM, endM, durationS: step.durationS ?? 0 })
+      startM = endM
+    }
   }
   let stepCursor = 0
   const parsedManeuvers: RouteManeuver[] = roadSteps.flatMap((step) => {
@@ -231,7 +236,7 @@ export function buildDriveRoute(
     }
     inferredManeuvers.push({ distanceM: totalDistance, coordinate: points[points.length - 1].coordinate, type: 'arrive', modifier: 'straight', roadName: '' })
   }
-  return { points, maneuvers: parsedManeuvers.length ? parsedManeuvers : inferredManeuvers, distanceM: totalDistance, durationS, source }
+  return { points, maneuvers: parsedManeuvers.length ? parsedManeuvers : inferredManeuvers, distanceM: totalDistance, legTimes, source }
 }
 
 function isCoordinate(value: unknown): value is [number, number] {
@@ -269,6 +274,7 @@ function extractRoadSteps(payload: unknown): RoadStep[] {
     return steps.flatMap((step) => {
       if (typeof step !== 'object' || step === null) return []
       const distanceM = Reflect.get(step, 'distance')
+      const durationS = Reflect.get(step, 'duration')
       const name = Reflect.get(step, 'name')
       const maneuver = Reflect.get(step, 'maneuver')
       if (typeof distanceM !== 'number' || !Number.isFinite(distanceM)) return []
@@ -285,7 +291,7 @@ function extractRoadSteps(payload: unknown): RoadStep[] {
         const indications = Reflect.get(lane, 'indications')
         return [{ indications: Array.isArray(indications) ? indications.filter((value): value is string => typeof value === 'string') : [], valid: Reflect.get(lane, 'valid') === true }]
       }) : undefined
-      return [{ distanceM, name: typeof name === 'string' ? name : '', type, modifier,
+      return [{ distanceM, durationS: typeof durationS === 'number' && Number.isFinite(durationS) ? durationS : undefined, name: typeof name === 'string' ? name : '', type, modifier,
         exit: typeof rawExit === 'number' ? rawExit : undefined,
         location: isCoordinate(rawLocation) ? rawLocation : undefined,
         bearingAfter: typeof rawBearing === 'number' ? rawBearing : undefined, lanes }]

@@ -29,11 +29,19 @@ export interface RouteLane {
   valid: boolean
 }
 
+/** Tramo de la ruta con el tiempo que le calcula el servicio de rutas. */
+export interface RouteLegTime {
+  startM: number
+  endM: number
+  durationS: number
+}
+
 export interface DriveRoute {
   points: RoutePoint[]
   maneuvers: RouteManeuver[]
   distanceM: number
-  durationS: number
+  /** Vacío si no hay tiempos reales: en ese caso no se puede dar hora de llegada. */
+  legTimes: RouteLegTime[]
   source: 'osrm' | 'fallback'
 }
 

@@ -104,6 +104,16 @@ export function shouldAnnounceGuidance(previous: VoiceGuidance['stage'] | undefi
   return previous === undefined || order[next] > order[previous]
 }
 
+/** Segundos hasta el destino según el servicio de rutas (sin tráfico), o null si no los ha dado. */
+export function getRemainingSeconds(route: DriveRoute, distanceM: number): number | null {
+  if (!route.legTimes.length) return null
+  return route.legTimes.reduce((total, { startM, endM, durationS }) => {
+    if (distanceM >= endM) return total
+    const pending = distanceM <= startM ? 1 : (endM - distanceM) / (endM - startM)
+    return total + durationS * pending
+  }, 0)
+}
+
 export function getNavigationInstruction(route: DriveRoute, distanceM: number, destination: string): NavigationInstruction {
   const maneuver = route.maneuvers.find((candidate) => candidate.distanceM > distanceM + 4) ?? null
   if (!maneuver) return { maneuver: null, distanceM: 0, distanceLabel: '0 m', instruction: `Has llegado a ${destination}`, shortInstruction: 'Llegada al destino', arrow: '●' }

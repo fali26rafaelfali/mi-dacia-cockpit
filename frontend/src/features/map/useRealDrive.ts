@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KnownPosition } from '../../core/emergency'
 import { distanceBetween } from './route'
+import { advanceTrip, type TripFix } from './tripMeter'
 import type { DemoDriveController, DriveRoute, DriveTelemetry, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
 
@@ -12,6 +13,8 @@ interface UseRealDriveOptions {
 export interface RealDriveController extends DemoDriveController {
   supported: boolean
   hasFix: boolean
+  /** Metros recorridos según el GPS; no cambian al recalcular la ruta. */
+  tripM: number
   accuracyM: number | null
   altitudeM: number | null
   offRoute: boolean
@@ -33,7 +36,7 @@ interface RealState {
   altitudeM: number | null
   offRoute: boolean
   error: string | null
-  startedAt: number | null
+  tripM: number
   lastFixAt: number | null
   offRouteSince: number | null
 }
@@ -49,7 +52,7 @@ const initialState = (): RealState => ({
   altitudeM: null,
   offRoute: false,
   error: null,
-  startedAt: null,
+  tripM: 0,
   lastFixAt: null,
   offRouteSince: null,
 })
@@ -91,6 +94,7 @@ function geolocationError(error: GeolocationPositionError): string {
 export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDriveController {
   const stateRef = useRef<RealState>(initialState())
   const previousRawRef = useRef<{ coordinate: readonly [number, number]; timestamp: number } | null>(null)
+  const tripAnchorRef = useRef<TripFix | null>(null)
   const watchRef = useRef<number | null>(null)
   const [telemetry, setTelemetry] = useState(() => telemetryFrom(route, stateRef.current))
   const [status, setStatus] = useState(() => stateRef.current)
@@ -105,25 +109,27 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
   }, [route])
 
   const play = useCallback(() => {
-    const now = Date.now()
-    publish({ ...stateRef.current, playing: true, error: null, startedAt: stateRef.current.startedAt ?? now })
+    publish({ ...stateRef.current, playing: true, error: null })
   }, [publish])
 
   const pause = useCallback(() => {
+    // Lo que ocurra en pausa no cuenta para el viaje.
+    previousRawRef.current = null
+    tripAnchorRef.current = null
     publish({ ...stateRef.current, playing: false, speedKph: 0 })
   }, [publish])
 
+  // Pone a cero el viaje sin parar el GPS ni la guía.
   const reset = useCallback(() => {
-    previousRawRef.current = null
-    publish(initialState())
+    publish({ ...stateRef.current, tripM: 0, elapsedS: 0 })
   }, [publish])
 
   const seek = useCallback(() => undefined, [])
 
   useEffect(() => {
-    previousRawRef.current = null
-    const keepPlaying = enabled && stateRef.current.playing
-    publish({ ...initialState(), playing: keepPlaying, startedAt: keepPlaying ? Date.now() : null })
+    // Una ruta nueva cambia la guía, no lo que ya se ha recorrido.
+    const { playing, tripM, elapsedS } = stateRef.current
+    publish({ ...initialState(), playing: enabled && playing, tripM, elapsedS })
   }, [route, publish, enabled])
 
   useEffect(() => {
@@ -146,6 +152,8 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       previousRawRef.current = { coordinate, timestamp: position.timestamp }
       const current = stateRef.current
       const now = Date.now()
+      const trip = advanceTrip(tripAnchorRef.current, { coordinate, timestamp: position.timestamp, accuracyM, speedMps: position.coords.speed })
+      tripAnchorRef.current = trip.anchor
       publish({
         ...current,
         coordinate,
@@ -157,7 +165,8 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
         offRoute,
         offRouteSince: offRoute ? current.offRouteSince ?? now : null,
         error: null,
-        elapsedS: current.startedAt ? (Date.now() - current.startedAt) / 1000 : 0,
+        elapsedS: current.elapsedS + deltaS,
+        tripM: current.tripM + trip.addedM,
         lastFixAt: now,
       })
     }, (error) => {
@@ -187,6 +196,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     seek,
     supported,
     hasFix: status.lastFixAt !== null,
+    tripM: status.tripM,
     accuracyM: status.accuracyM,
     altitudeM: status.altitudeM,
     offRoute: status.offRoute,

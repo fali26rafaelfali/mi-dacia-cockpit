@@ -1,4 +1,4 @@
-import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Refuel, Trip } from './types'
+import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Places, Refuel, SavedPlace, Trip } from './types'
 import { DEFAULT_SETTINGS, FUEL_TYPES } from './types'
 
 export const STORAGE_KEYS = {
@@ -10,6 +10,7 @@ export const STORAGE_KEYS = {
   parking: 'cockpit_parking',
   activeTrip: 'cockpit_active_trip',
   tripHistory: 'cockpit_trip_history',
+  places: 'cockpit_places',
   mode: 'cockpit_mode',
 } as const
 
@@ -101,6 +102,23 @@ export function parseMaintenance(value: unknown): Maintenance | null {
   return { updatedAt: saved.updatedAt!, items, ...(odometer && Number.isFinite(odometer.km) && Number.isFinite(odometer.at) && { odometer: { km: odometer.km, at: odometer.at } }) }
 }
 
+const parsePlace = (value: unknown): SavedPlace | null => {
+  const saved = value as Partial<SavedPlace> | null
+  if (typeof saved?.label !== 'string' || !saved.label.trim() || !Number.isFinite(saved.at) || !Array.isArray(saved.coordinate)) return null
+  const [longitude, latitude] = saved.coordinate as unknown[]
+  if (typeof longitude !== 'number' || typeof latitude !== 'number' || !(Math.abs(longitude) <= 180) || !(Math.abs(latitude) <= 90)) return null
+  return { label: saved.label, coordinate: [longitude, latitude], at: saved.at!, ...(typeof saved.address === 'string' && { address: saved.address }) }
+}
+
+export function parsePlaces(value: unknown): Places {
+  const saved = value as Partial<Places> | null
+  return {
+    home: parsePlace(saved?.home),
+    work: parsePlace(saved?.work),
+    recent: asArray<unknown>(saved?.recent).flatMap((place) => parsePlace(place) ?? []),
+  }
+}
+
 export const cockpitStorage = {
   loadSettings(): CockpitSettings {
     return parseSettings(readJson<unknown>(STORAGE_KEYS.settings, {}))
@@ -113,6 +131,12 @@ export const cockpitStorage = {
   },
   saveMaintenance(value: Maintenance): boolean {
     return writeJson(STORAGE_KEYS.maintenance, value)
+  },
+  loadPlaces(): Places {
+    return parsePlaces(readJson<unknown>(STORAGE_KEYS.places, null))
+  },
+  savePlaces(value: Places): boolean {
+    return writeJson(STORAGE_KEYS.places, value)
   },
   loadTrips(): Trip[] {
     return asArray<Trip>(readJson<unknown>(STORAGE_KEYS.trips, []))

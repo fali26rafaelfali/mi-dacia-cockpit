@@ -143,6 +143,25 @@ export interface Place {
   address?: Record<string, string>
 }
 
+/** Un sitio al que se puede ir. */
+export interface Destination {
+  label: string
+  address?: string
+  coordinate: readonly [longitude: number, latitude: number]
+}
+
+/** Solo vive en la tablet y en la copia de seguridad. `at`: cuándo se guardó o se usó por última vez. */
+export interface SavedPlace extends Destination {
+  at: number
+}
+
+export interface Places {
+  home: SavedPlace | null
+  work: SavedPlace | null
+  /** Del más reciente al más antiguo. */
+  recent: SavedPlace[]
+}
+
 export interface Weather {
   temperatureCelsius: number
   apparentTemperatureCelsius?: number

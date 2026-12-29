@@ -5,7 +5,7 @@ import type { SideMenuSection } from './components/Navigation'
 import { DriveHud, EnginePanel, StatusStrip, TripPanel, VehicleStatus } from './components/Panels'
 import { Icon, type IconName } from './components/Icon'
 import type { CockpitTab } from './components/cockpit.types'
-import { RoutePlanner, type DemoLocation } from './components/RoutePlanner'
+import { RoutePlanner } from './components/RoutePlanner'
 import { FoodStopsDialog } from './components/FoodStopsDialog'
 import { EmergencyDialog } from './components/EmergencyDialog'
 import { ParkingDialog } from './components/ParkingDialog'
@@ -19,7 +19,7 @@ import { RefuelsDialog } from './components/RefuelsDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { fileStamp, formatKm } from './core/format'
 import { cockpitStorage } from './core/storage'
-import type { CockpitSettings, FuelStation, TrackPoint } from './core/types'
+import type { CockpitSettings, Destination, FuelStation, Places, TrackPoint } from './core/types'
 import { createBackup } from './features/backup/backup'
 import { FUELS } from './features/fuel/fuelPrices'
 import { byDate, refuelStats } from './features/fuel/refuels'
@@ -34,6 +34,7 @@ import { useRealDrive } from './features/map/useRealDrive'
 import { buildGpx, decodeTrack, gpxFileName } from './features/map/track'
 import { carriedStage, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance, type SpokenGuidance, type VoiceGuidance } from './features/map/navigation'
 import { selectFoodStopsAhead } from './features/map/routePlaces'
+import { rememberDestination } from './features/places/places'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
 import { useSpeedWarning } from './hooks/useSpeedWarning'
@@ -48,13 +49,14 @@ function App() {
   const [route, setRoute] = useState(() => createFallbackRoute())
   const [routeReady, setRouteReady] = useState(false)
   const [routeLabels, setRouteLabels] = useState({ from: 'La Línea', to: 'San Roque' })
-  const [destination, setDestination] = useState<DemoLocation>({ label: 'San Roque', coordinate: SAN_ROQUE })
+  const [destination, setDestination] = useState<Destination>({ label: 'San Roque', coordinate: SAN_ROQUE })
   const [rerouting, setRerouting] = useState(false)
   const [rerouteFailed, setRerouteFailed] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [settings, setSettings] = useState(() => cockpitStorage.loadSettings())
   const [refuels, setRefuels] = useState(() => cockpitStorage.loadRefuels())
   const [maintenance, setMaintenance] = useState(() => cockpitStorage.loadMaintenance())
+  const [places, setPlaces] = useState(() => cockpitStorage.loadPlaces())
   const [driveMode, setDriveMode] = useState<'demo' | 'real'>('demo')
   const demo = useDemoDrive({ route, autoPlay: false })
   const real = useRealDrive({ route, enabled: driveMode === 'real' })
@@ -252,7 +254,11 @@ function App() {
       setTab('engine')
     }
   }
-  const chooseDemoRoute = async (from: DemoLocation, to: DemoLocation) => {
+  const savePlaces = (next: Places) => {
+    setPlaces(next)
+    return cockpitStorage.savePlaces(next)
+  }
+  const chooseRoute = async (from: Destination, to: Destination) => {
     routeRequestRef.current?.abort()
     lastRerouteCoordinateRef.current = null
     const controller = new AbortController()
@@ -267,6 +273,7 @@ function App() {
       setRoute(nextRoute)
       setDestination(to)
       setRouteLabels({ from: from.label, to: to.label })
+      savePlaces(rememberDestination(places, to, Date.now()))
       setDialog(null)
     } finally {
       if (routeRequestRef.current === controller) {
@@ -276,8 +283,13 @@ function App() {
     }
   }
 
+  /** Salir de donde está el coche es ponerse a conducir: la demo solo se queda si se elige otra salida. */
+  const goFromHere = async (here: Coordinate, to: Destination) => {
+    await chooseRoute({ label: 'Ubicación actual', coordinate: here }, to)
+    setDriveMode('real')
+  }
   const goToStation = (from: Coordinate, station: FuelStation) =>
-    chooseDemoRoute({ label: 'Ubicación actual', coordinate: from }, { label: station.name, coordinate: [station.longitude, station.latitude] })
+    goFromHere(from, { label: station.name, address: [station.address, station.municipality].filter(Boolean).join(' · '), coordinate: [station.longitude, station.latitude] })
 
   const updateSettings = (patch: Partial<CockpitSettings>) => {
     const next = { ...settings, ...patch }
@@ -300,6 +312,7 @@ function App() {
     setSettings(cockpitStorage.loadSettings())
     setRefuels(cockpitStorage.loadRefuels())
     setMaintenance(cockpitStorage.loadMaintenance())
+    setPlaces(cockpitStorage.loadPlaces())
     setTheme(localStorage.getItem('cockpit_theme') ?? 'dark')
     setWakeWanted(localStorage.getItem('cockpit_wake') !== '0')
   }
@@ -411,7 +424,7 @@ function App() {
         </aside>
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
-      {dialog === 'route' && <RoutePlanner fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} onClose={closeDialog} onApply={chooseDemoRoute} />}
+      {dialog === 'route' && <RoutePlanner places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={goFromHere} onRoute={chooseRoute} onClose={closeDialog} />}
       {dialog === 'fuel' && <FuelPricesDialog lastKnown={real.lastFix} destination={destination} fuel={settings.fuelType} onFuelChange={(fuelType) => updateSettings({ fuelType })} onGo={goToStation} onClose={closeDialog} />}
       {dialog === 'food' && <FoodStopsDialog stops={foodStopsAhead} currentDistanceM={drive.telemetry.distanceM} loading={routeContext.foodLoading} error={routeContext.foodError} onClose={closeDialog} />}
       {dialog === 'parking' && <ParkingDialog lastKnown={real.lastFix} onClose={closeDialog} />}

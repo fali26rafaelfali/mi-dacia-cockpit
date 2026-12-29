@@ -376,24 +376,28 @@
 .cockpit-stepper output{font-size:28px;font-weight:700}
 .cockpit-stepper small{color:var(--muted);font-size:14px;font-weight:600}
 
-.cockpit-route-planner{width:min(560px,100%)}
-.cockpit-route-planner__fields{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;align-items:center;justify-items:start}
-.cockpit-route-planner__swap{grid-row:1/4;grid-column:2}
-.cockpit-route-planner__presets{display:flex;flex-wrap:wrap;gap:6px}
-.cockpit-dialog p.cockpit-route-planner__source{color:var(--muted);font-size:12px;text-align:center}
-.cockpit-location-search{position:relative;display:grid;gap:6px;width:100%}
-.cockpit-location-search label{color:var(--muted);font-size:13px;font-weight:600}
-.cockpit-location-search__field{position:relative}
-.cockpit-location-search__field .cockpit-icon{position:absolute;top:50%;left:14px;color:var(--muted);transform:translateY(-50%)}
-.cockpit-location-search input{width:100%;height:50px;padding:0 40px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface-2);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
-.cockpit-location-search input:focus{border-color:var(--accent-graphic);box-shadow:0 0 0 1px var(--accent-graphic)}
-.cockpit-location-search__field i{position:absolute;top:50%;right:14px;width:16px;height:16px;margin-top:-8px;border:2px solid var(--line-strong);border-top-color:var(--accent-graphic);border-radius:50%;animation:cockpit-search-spin .7s linear infinite}
-@keyframes cockpit-search-spin{to{transform:rotate(360deg)}}
-.cockpit-location-search__results{position:absolute;z-index:12;top:calc(100% + 4px);right:0;left:0;max-height:230px;margin:0;padding:5px;overflow-y:auto;border:1px solid var(--line-strong);border-radius:14px;background:var(--surface);box-shadow:var(--shadow);list-style:none}
-.cockpit-location-search__results button{display:grid;gap:3px;width:100%;min-height:48px;align-content:center;padding:8px 10px;border:0;border-radius:10px;background:transparent;color:var(--text);text-align:left}
-.cockpit-location-search__results button:hover{background:var(--surface-3)}
-.cockpit-location-search__results small{overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
-.cockpit-location-search__empty{padding:12px;color:var(--muted);font-size:13px}
+/* Destinos: botones grandes para acertar en marcha. */
+.cockpit-dialog form.cockpit-place-search{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}
+.cockpit-place-search label{grid-column:1/-1;color:var(--muted);font-size:13px;font-weight:600}
+.cockpit-place-search input{width:100%;min-width:0;height:52px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface-2);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
+.cockpit-place-search input::placeholder{color:var(--muted);font-weight:500;text-overflow:ellipsis}
+.cockpit-place-search input:focus{border-color:var(--accent-graphic);box-shadow:0 0 0 1px var(--accent-graphic)}
+.cockpit-place-search .cockpit-button{width:auto;height:52px;padding:0 20px}
+.cockpit-dialog__section{margin:4px 0 -4px;color:var(--muted);font-size:13px;font-weight:600}
+.cockpit-dialog p.cockpit-dialog__source{font-size:12px;text-align:center}
+.cockpit-places{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.cockpit-places--list{grid-template-columns:minmax(0,1fr)}
+.cockpit-place{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:62px;padding:8px 14px;border:0;border-radius:16px;background:var(--surface-2);color:var(--text);text-align:left;transition:background-color .15s ease,transform .1s ease}
+.cockpit-place:hover:not(:disabled){background:var(--surface-3)}
+.cockpit-place:active:not(:disabled){transform:scale(.98)}
+.cockpit-dialog .cockpit-place.is-busy{background:var(--accent-soft);opacity:1}
+.cockpit-place .cockpit-icon{flex:none;color:var(--accent-text)}
+.cockpit-place span{display:grid;flex:1;gap:2px;min-width:0}
+.cockpit-place strong{overflow:hidden;font-size:15px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
+.cockpit-place small{color:var(--muted);font-size:13px;line-height:1.3}
+.cockpit-place span small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cockpit-place>small{flex:none}
+.cockpit-places__towns{display:flex;flex-wrap:wrap;gap:6px}
 
 /* ==========================================================================
    Tablet apaisada: todo cabe en una pantalla, sin desplazar la página.
@@ -443,6 +447,8 @@
   .cockpit-side-menu__section h2{padding:2px 12px 4px}
   .cockpit-side-menu__item{min-height:49px;padding:3px 12px}
   .cockpit-side-menu__copy strong{font-size:14px}
+  .cockpit-place{min-height:50px;padding:4px 14px}
+  .cockpit-place span{gap:0}
 }
 
 /* ==========================================================================
@@ -478,7 +484,7 @@
   .cockpit-turn{gap:0 10px}
   .cockpit-turn__arrow{width:48px;height:48px}
   .cockpit-turn h2{font-size:16px}
-  .cockpit-side-menu nav,.cockpit-filters{grid-template-columns:minmax(0,1fr)}
+  .cockpit-side-menu nav,.cockpit-filters,.cockpit-places{grid-template-columns:minmax(0,1fr)}
   .cockpit-tiles--three{grid-template-columns:repeat(2,minmax(0,1fr))}
   .cockpit-tiles--three>:first-child{grid-column:1/-1}
 }

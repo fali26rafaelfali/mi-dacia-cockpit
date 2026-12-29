@@ -10,6 +10,8 @@ vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: () => null }))
 let watchers: Map<number, PositionCallback>
 let osrmCalls: number
 let osrmOnline: boolean
+let osrmUrls: string[]
+let asking: { ok: PositionCallback; fail: PositionErrorCallback }[]
 
 const sendFix = (longitude: number, latitude: number) => act(async () => {
   const position = { coords: { longitude, latitude, accuracy: 8, speed: 15, heading: null, altitude: 10 }, timestamp: Date.now() }
@@ -44,16 +46,20 @@ beforeEach(() => {
   watchers = new Map()
   osrmCalls = 0
   osrmOnline = true
+  osrmUrls = []
+  asking = []
   let nextId = 0
   vi.stubGlobal('navigator', Object.assign(Object.create(window.navigator), {
     geolocation: {
       watchPosition: (success: PositionCallback) => { nextId += 1; watchers.set(nextId, success); return nextId },
       clearWatch: (id: number) => { watchers.delete(id) },
+      getCurrentPosition: (ok: PositionCallback, fail: PositionErrorCallback) => { asking.push({ ok, fail }) },
     },
   }))
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (!String(url).includes('router.project-osrm.org')) throw new TypeError('sin red')
     osrmCalls += 1
+    osrmUrls.push(String(url))
     if (!osrmOnline) throw new TypeError('sin red')
     const [start, end] = String(url).split('/driving/')[1].split('?')[0].split(';').map((pair) => pair.split(',').map(Number))
     return new Response(JSON.stringify({ code: 'Ok', routes: [{ geometry: { coordinates: [start, end] }, legs: [{ steps: [
@@ -365,6 +371,7 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
     fireEvent.change(screen.getByLabelText('Archivo de copia'), { target: { files: [{ name, size: text.length, text: async () => text }] } })
     await wait(0)
   }
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: { label: 'Calle Inventada 5', address: 'Estepona (Málaga)', coordinate: [-5.15, 36.42], at: 1 }, work: null, recent: [{ label: 'Taller', coordinate: [-5.35, 36.25], at: 1 }] }))
   const first = render(<App />)
   await wait(100)
   openMenuItem(/^Tema/)
@@ -387,6 +394,8 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
   expect(screen.getByRole('alert').textContent).toContain('«foto.json» no es una copia de esta app')
   await choose('cockpit-backup.json', files[0])
   expect(screen.getByRole('dialog').textContent).toContain('Se añade 1 viaje al historial (0,7 km)')
+  expect(dialogText()).toContain('Casa: Calle Inventada 5 · Estepona (Málaga).')
+  expect(dialogText()).toContain('Se añade 1 destino reciente.')
   expect(localStorage.getItem('cockpit_trip_history')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Restaurar' }))
   expect(screen.getByRole('status').textContent).toContain('Copia restaurada. 1 viaje añadido')
@@ -396,6 +405,10 @@ test('la copia descargada devuelve viajes y ajustes a una tablet vacía', async 
   fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
   openMenuItem(/Historial de viajes/)
   expect(screen.getByText('1 viaje · 0,7 km en total')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar historial' }))
+  openRoutes()
+  expect(screen.getByRole('button', { name: /^Casa/ }).textContent).toContain('Calle Inventada 5')
+  expect(screen.getByRole('button', { name: /^Taller/ })).toBeTruthy()
 })
 
 const captureSpeech = () => {
@@ -593,4 +606,143 @@ test.each([
   // Parado en el cruce un buen rato: tampoco debe volver a decirlo.
   for (let second = 0; second < 60; second += 1) { await sendFix(...LA_LINEA); await wait(1_000) }
   expect([count('izquierda'), count('derecha')]).toEqual([lefts, rights])
+})
+
+const answerPosition = async (longitude: number, latitude: number, accuracy = 8) => {
+  await act(async () => { asking.at(-1)!.ok({ coords: { longitude, latitude, accuracy }, timestamp: Date.now() } as GeolocationPosition) })
+  await wait(100)
+}
+const savedPlaces = () => JSON.parse(localStorage.getItem('cockpit_places') ?? 'null')
+const recentLabels = () => savedPlaces().recent.map(({ label }: { label: string }) => label)
+const openRoutes = () => fireEvent.click(screen.getByRole('button', { name: 'Ruta' }))
+const isReal = () => screen.getByRole('button', { name: 'REAL GPS' }).getAttribute('aria-pressed') === 'true'
+/** Buscador con respuestas inventadas; devuelve las consultas que ha recibido. */
+const answerSearch = (results: object[], online = () => true) => {
+  const asked: string[] = []
+  const routes = fetch
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (!String(url).startsWith('/geocode')) return routes(url, options)
+    asked.push(new URLSearchParams(String(url).split('?')[1]).get('q')!)
+    if (!online()) throw new TypeError('sin red')
+    return new Response(JSON.stringify(results))
+  }))
+  return asked
+}
+const inventedPlace = (name: string, longitude: number, latitude: number) => ({ name, addresstype: 'shop', lat: String(latitude), lon: String(longitude), address: { shop: name, road: 'Calle Inventada', house_number: '5', town: 'Estepona', province: 'Málaga' } })
+
+test('Casa y los últimos destinos arrancan con un toque desde la posición real', async () => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: { label: 'Calle Inventada 5', coordinate: [-5.30, 36.30], at: 1 }, work: null, recent: [{ label: 'Taller', coordinate: [-5.35, 36.25], at: 1 }] }))
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: /^Casa/ }))
+  expect(dialogText()).toContain('Buscando tu posición…')
+  await answerPosition(-5.41, 36.21)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(osrmUrls.at(-1)).toContain('/driving/-5.41,36.21;-5.3,36.3?')
+  expect(screen.getAllByText('Ubicación actual → Casa').length).toBeGreaterThan(0)
+  expect(isReal()).toBe(true)
+  // Casa ya tiene su botón: no ocupa sitio en los últimos destinos.
+  expect(recentLabels()).toEqual(['Taller'])
+
+  // Con el GPS en marcha no hay que esperar a otra lectura.
+  await sendFix(-5.40, 36.22)
+  asking = []
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: /^Taller/ }))
+  await wait(100)
+  expect(asking).toEqual([])
+  expect(osrmUrls.at(-1)).toContain('/driving/-5.4,36.22;-5.35,36.25?')
+  expect(screen.getAllByText('Ubicación actual → Taller').length).toBeGreaterThan(0)
+})
+
+test('escribir no consulta nada: solo busca al pulsar, y no repite la misma búsqueda', async () => {
+  let online = false
+  const asked = answerSearch([inventedPlace('Ferretería lejana', -4.42, 36.72), inventedPlace('Ferretería cercana', -5.15, 36.42)], () => online)
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  for (const text of ['fe', 'ferre', 'ferretería']) { write('Buscar destino', text); await wait(2_000) }
+  expect(asked).toEqual([])
+  const press = async () => { fireEvent.click(screen.getByRole('button', { name: 'Buscar' })); await wait(1_500) }
+  await press()
+  expect(asked).toEqual(['ferretería'])
+  expect(screen.getByRole('alert').textContent).toContain('No se ha podido buscar')
+  online = true
+  await press()
+  expect(asked).toHaveLength(2)
+  expect([...document.querySelectorAll('.cockpit-place strong')].map(({ textContent }) => textContent)).toEqual(['Ferretería cercana', 'Ferretería lejana'])
+  expect(dialogText()).toContain('Calle Inventada 5 · Estepona (Málaga)')
+  await press()
+  expect(asked).toHaveLength(2)
+
+  fireEvent.click(screen.getByRole('button', { name: /^Ferretería cercana/ }))
+  await answerPosition(-5.41, 36.21)
+  expect(recentLabels()).toEqual(['Ferretería cercana'])
+})
+
+test('se guardan Casa y Trabajo, se recuerdan al volver y se pueden borrar', async () => {
+  answerSearch([inventedPlace('Portal inventado', -5.15, 36.42)])
+  const first = render(<App />)
+  await wait(100)
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: /^Casa.*Poner la dirección/ }))
+  write('Buscar dirección', 'portal inventado')
+  fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+  await wait(1_500)
+  fireEvent.click(screen.getByRole('button', { name: /^Portal inventado/ }))
+  expect(screen.getByRole('status').textContent).toBe('Dirección de Casa guardada: Portal inventado.')
+  expect(osrmCalls).toBe(1)
+
+  fireEvent.click(screen.getByRole('button', { name: /^Trabajo.*Poner la dirección/ }))
+  const here = () => fireEvent.click(screen.getByRole('button', { name: /Estoy ahí ahora/ }))
+  here()
+  await answerPosition(-5.40, 36.20, 1_500)
+  expect(screen.getByRole('alert').textContent).toContain('margen de 1500 metros')
+  expect(savedPlaces().work).toBeNull()
+  here()
+  await answerPosition(-5.40, 36.20)
+  expect(savedPlaces().work).toMatchObject({ coordinate: [-5.40, 36.20] })
+  first.unmount()
+
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  expect(screen.getByRole('button', { name: /^Casa/ }).textContent).toContain('Portal inventado')
+  fireEvent.click(screen.getByRole('button', { name: 'Editar destinos' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Borrar Casa' }))
+  expect(savedPlaces().home).toBeNull()
+  expect(savedPlaces().work).not.toBeNull()
+})
+
+test('sin GPS lo dice, deja elegir otra salida y no cambia de modo', async () => {
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
+  await act(async () => { asking[0].fail({ code: 1 } as GeolocationPositionError) })
+  expect(screen.getByRole('alert').textContent).toContain('no deja usar la ubicación')
+  expect(savedPlaces()).toBeNull()
+
+  fireEvent.click(screen.getByRole('button', { name: 'Elegir otra salida' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Estepona' }))
+  expect(dialogText()).toContain('Salida: Estepona')
+  fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
+  await wait(100)
+  expect(asking).toHaveLength(1)
+  expect(screen.getAllByText('Estepona → Tarifa').length).toBeGreaterThan(0)
+  expect(isReal()).toBe(false)
+  expect(recentLabels()).toEqual(['Tarifa'])
+})
+
+test('cerrar mientras busca el GPS cancela el viaje', async () => {
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  await answerPosition(-5.41, 36.21)
+  expect(osrmCalls).toBe(1)
+  expect(isReal()).toBe(false)
+  expect(savedPlaces()).toBeNull()
 })

@@ -92,6 +92,8 @@ function roadClassAt(progress: number, curvature: number): RoadClass {
   return 'road'
 }
 
+// Velocidad supuesta para mover el coche en la demo. No es el límite legal de la vía:
+// no debe mostrarse nunca como señal de tráfico.
 function speedLimitAt(
   roadClass: RoadClass,
   distanceM: number,

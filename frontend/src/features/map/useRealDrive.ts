@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import type { KnownPosition } from '../../core/emergency'
 import { distanceBetween } from './route'
 import type { DemoDriveController, DriveRoute, DriveTelemetry, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
@@ -17,6 +18,7 @@ export interface RealDriveController extends DemoDriveController {
   gpsCoordinate: readonly [number, number] | null
   offRouteDurationS: number
   offRouteSinceMs: number | null
+  lastFix: KnownPosition | null
   error: string | null
 }
 
@@ -191,6 +193,9 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     gpsCoordinate: status.coordinate,
     offRouteDurationS: status.offRouteSince ? (Date.now() - status.offRouteSince) / 1000 : 0,
     offRouteSinceMs: status.offRouteSince,
+    lastFix: status.coordinate && status.lastFixAt !== null
+      ? { latitude: status.coordinate[1], longitude: status.coordinate[0], accuracyM: status.accuracyM, timestamp: status.lastFixAt }
+      : null,
     error: supported ? status.error : 'Este navegador no admite ubicación GPS.',
   }
 }

@@ -23,7 +23,14 @@ export interface Telemetry {
   source: 'none' | 'demo' | 'gps' | 'obd'
 }
 
+export const FUEL_TYPES = ['g95', 'g98', 'diesel', 'dieselPlus', 'glp'] as const
+export type FuelType = (typeof FUEL_TYPES)[number]
+
 export interface CockpitSettings {
+  /** Combustible que usa el coche: con él se buscan los precios. */
+  fuelType: FuelType
+  /** Velocidad que elige el conductor para que la app le avise. No es el límite de la vía. */
+  speedWarningKph: number | null
   units: 'metric' | 'imperial'
   theme: 'dark' | 'light' | 'system'
   language: string
@@ -146,10 +153,27 @@ export interface Weather {
   observedAt: number
 }
 
+export type MaintenanceKind = 'itv' | 'insurance' | 'oil' | 'tires'
+
+/** Cuándo toca: una fecha (AAAA-MM-DD), unos kilómetros o las dos cosas. */
+export interface MaintenanceDue {
+  date?: string
+  km?: number
+}
+
+export interface Maintenance {
+  updatedAt: number
+  /** Último cuentakilómetros apuntado a mano. */
+  odometer?: { km: number; at: number }
+  items: Partial<Record<MaintenanceKind, MaintenanceDue>>
+}
+
 export interface FuelStation {
   id: string
   name: string
   address: string
+  /** Horario tal como lo declara la gasolinera: «L-V: 07:00-19:00; S-D: 08:00-14:00». */
+  hours?: string
   municipality?: string
   province?: string
   latitude: number
@@ -174,6 +198,8 @@ export const DEFAULT_TELEMETRY: Telemetry = {
 }
 
 export const DEFAULT_SETTINGS: CockpitSettings = {
+  fuelType: 'g95',
+  speedWarningKph: null,
   units: 'metric',
   theme: 'dark',
   language: 'es-ES',

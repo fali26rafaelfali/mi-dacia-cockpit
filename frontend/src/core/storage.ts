@@ -1,10 +1,12 @@
-import type { ActiveTrip, ArchivedTrip, CockpitSettings, Parking, Refuel, Trip } from './types'
-import { DEFAULT_SETTINGS } from './types'
+import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Refuel, Trip } from './types'
+import { DEFAULT_SETTINGS, FUEL_TYPES } from './types'
 
 export const STORAGE_KEYS = {
   settings: 'cockpit_settings',
   trips: 'cockpit_trips',
   refuels: 'cockpit_refuels',
+  oldRefuels: 'cockpit_fuel',
+  maintenance: 'cockpit_maintenance',
   parking: 'cockpit_parking',
   activeTrip: 'cockpit_active_trip',
   tripHistory: 'cockpit_trip_history',
@@ -53,13 +55,64 @@ export const isArchivedTrip = (value: ArchivedTrip | null): value is ArchivedTri
   Array.isArray(value!.track) && value!.track.length > 0 &&
   value!.track.every((segment) => Array.isArray(segment) && segment.length >= 6 && segment.length % 3 === 0 && segment.every(Number.isFinite))
 
+export const SPEED_WARNING_RANGE = { min: 30, max: 200 }
+
+/** La versión antigua usaba la misma clave con otros datos: solo se aceptan valores conocidos. */
+export function parseSettings(value: unknown): CockpitSettings {
+  const saved = (typeof value === 'object' && value !== null ? value : {}) as Partial<CockpitSettings>
+  const warning = saved.speedWarningKph
+  return {
+    ...DEFAULT_SETTINGS,
+    ...saved,
+    voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
+    fuelType: FUEL_TYPES.includes(saved.fuelType!) ? saved.fuelType! : DEFAULT_SETTINGS.fuelType,
+    speedWarningKph: typeof warning === 'number' && warning >= SPEED_WARNING_RANGE.min && warning <= SPEED_WARNING_RANGE.max ? warning : null,
+  }
+}
+
+const isRefuel = (value: Refuel | null): value is Refuel =>
+  typeof value?.id === 'string' && [value.date, value.totalPrice, value.pricePerLiter].every(Number.isFinite) && value.liters > 0 &&
+  (value.odometerKm === undefined || Number.isFinite(value.odometerKm))
+
+export const parseRefuels = (value: unknown): Refuel[] => asArray<Refuel | null>(value).filter(isRefuel)
+
+/** Repostajes de la versión antigua. Sus km eran los contados por la app, no los del cuadro: no sirven para el consumo. */
+export const parseOldRefuels = (value: unknown): Refuel[] =>
+  asArray<{ liters?: number; cost?: number; date?: string } | null>(value).flatMap((old) => {
+    const refuel = { id: `antiguo-${old?.date}`, date: Date.parse(old?.date ?? ''), liters: old?.liters ?? 0, totalPrice: old?.cost ?? 0, pricePerLiter: (old?.cost ?? 0) / (old?.liters || 1) }
+    return isRefuel(refuel) ? [refuel] : []
+  })
+
+const MAINTENANCE_KINDS: MaintenanceKind[] = ['itv', 'insurance', 'oil', 'tires']
+
+export function parseMaintenance(value: unknown): Maintenance | null {
+  const saved = value as Partial<Maintenance> | null
+  if (!Number.isFinite(saved?.updatedAt) || typeof saved?.items !== 'object' || saved.items === null) return null
+  const items: Maintenance['items'] = {}
+  for (const kind of MAINTENANCE_KINDS) {
+    const { date, km } = saved.items[kind] ?? {}
+    const due: MaintenanceDue = {
+      ...(typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date) && { date }),
+      ...(typeof km === 'number' && km > 0 && { km }),
+    }
+    if (due.date || due.km) items[kind] = due
+  }
+  const { odometer } = saved
+  return { updatedAt: saved.updatedAt!, items, ...(odometer && Number.isFinite(odometer.km) && Number.isFinite(odometer.at) && { odometer: { km: odometer.km, at: odometer.at } }) }
+}
+
 export const cockpitStorage = {
   loadSettings(): CockpitSettings {
-    const saved = readJson<Partial<CockpitSettings>>(STORAGE_KEYS.settings, {})
-    return { ...DEFAULT_SETTINGS, ...saved }
+    return parseSettings(readJson<unknown>(STORAGE_KEYS.settings, {}))
   },
-  saveSettings(value: CockpitSettings): void {
-    writeJson(STORAGE_KEYS.settings, value)
+  saveSettings(value: CockpitSettings): boolean {
+    return writeJson(STORAGE_KEYS.settings, value)
+  },
+  loadMaintenance(): Maintenance {
+    return parseMaintenance(readJson<unknown>(STORAGE_KEYS.maintenance, null)) ?? { updatedAt: 0, items: {} }
+  },
+  saveMaintenance(value: Maintenance): boolean {
+    return writeJson(STORAGE_KEYS.maintenance, value)
   },
   loadTrips(): Trip[] {
     return asArray<Trip>(readJson<unknown>(STORAGE_KEYS.trips, []))
@@ -69,17 +122,10 @@ export const cockpitStorage = {
   },
   loadRefuels(): Refuel[] {
     const current = readJson<unknown>(STORAGE_KEYS.refuels, null)
-    if (current !== null) return asArray<Refuel>(current)
-    // Algunos builds antiguos usaban cockpit_fuel.
-    if (!available()) return []
-    try {
-      return asArray<Refuel>(JSON.parse(window.localStorage.getItem('cockpit_fuel') ?? '[]'))
-    } catch {
-      return []
-    }
+    return current === null ? parseOldRefuels(readJson<unknown>(STORAGE_KEYS.oldRefuels, [])) : parseRefuels(current)
   },
-  saveRefuels(value: Refuel[]): void {
-    writeJson(STORAGE_KEYS.refuels, value)
+  saveRefuels(value: Refuel[]): boolean {
+    return writeJson(STORAGE_KEYS.refuels, value)
   },
   loadParking(): Parking | null {
     return readJson<Parking | null>(STORAGE_KEYS.parking, null)

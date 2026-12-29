@@ -1,11 +1,14 @@
-import { cockpitStorage, isActiveTrip, isArchivedTrip, STORAGE_KEYS } from '../../core/storage'
-import type { ActiveTrip, ArchivedTrip, Parking } from '../../core/types'
+import { cockpitStorage, isActiveTrip, isArchivedTrip, parseMaintenance, parseOldRefuels, parseRefuels, parseSettings, STORAGE_KEYS } from '../../core/storage'
+import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, Parking, Refuel } from '../../core/types'
 import { toArchivedTrip } from '../map/tripHistory'
 
 const PREFIX = 'cockpit_'
 const THEME_KEY = 'cockpit_theme'
 const WAKE_KEY = 'cockpit_wake'
-const MERGED_KEYS: string[] = [STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.parking, THEME_KEY, WAKE_KEY]
+const MERGED_KEYS: string[] = [
+  STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, THEME_KEY, WAKE_KEY,
+]
+const SHOWN_SETTINGS = ['voiceEnabled', 'fuelType', 'speedWarningKph'] as const
 
 /** Lo que hay en localStorage, clave a clave. Es el mismo formato que usaba la versión antigua de la app. */
 export type Backup = Record<string, string>
@@ -18,6 +21,12 @@ export interface RestorePlan {
   parking: Parking | null
   theme: string | null
   wake: boolean | null
+  /** Repostajes de la copia que faltan en la tablet. */
+  refuels: Refuel[]
+  /** Solo si el de la copia es más reciente que el de la tablet. */
+  maintenance: Maintenance | null
+  /** Solo si cambia la voz, el combustible o el aviso de velocidad. */
+  settings: CockpitSettings | null
   /** Datos que la app actual no usa, como los de la versión antigua. */
   otherKeys: string[]
   writes: [key: string, value: string][]
@@ -82,16 +91,31 @@ export function planRestore(backup: Backup): RestorePlan {
   const theme = ['dark', 'light', 'system'].includes(savedTheme) && savedTheme !== (localStorage.getItem(THEME_KEY) ?? 'dark') ? savedTheme : null
   const savedWake = backup[WAKE_KEY]
   const wake = ['0', '1'].includes(savedWake) && (savedWake !== '0') !== (localStorage.getItem(WAKE_KEY) !== '0') ? savedWake !== '0' : null
-  const otherKeys = Object.keys(backup).filter((key) => !MERGED_KEYS.includes(key) && localStorage.getItem(key) === null)
+
+  const refuelsNow = cockpitStorage.loadRefuels()
+  const savedRefuels = backup[STORAGE_KEYS.refuels] ? parseRefuels(parseJson(backup[STORAGE_KEYS.refuels])) : parseOldRefuels(parseJson(backup[STORAGE_KEYS.oldRefuels]))
+  const refuels = savedRefuels.filter(({ id }) => !refuelsNow.some((refuel) => refuel.id === id))
+  const savedMaintenance = parseMaintenance(parseJson(backup[STORAGE_KEYS.maintenance]))
+  const maintenance = savedMaintenance && savedMaintenance.updatedAt > cockpitStorage.loadMaintenance().updatedAt ? savedMaintenance : null
+  const savedSettings = parseJson(backup[STORAGE_KEYS.settings])
+  const settingsNow = cockpitStorage.loadSettings()
+  // Los ajustes de la versión antigua tienen otros nombres: no dicen nada de los de ahora.
+  const knownSettings = typeof savedSettings === 'object' && savedSettings !== null && SHOWN_SETTINGS.some((name) => name in savedSettings)
+  const nextSettings = parseSettings(savedSettings)
+  const settings = knownSettings && SHOWN_SETTINGS.some((name) => nextSettings[name] !== settingsNow[name]) ? nextSettings : null
+  const otherKeys = Object.keys(backup).filter((key) => !MERGED_KEYS.includes(key) && !(key === STORAGE_KEYS.settings && knownSettings) && localStorage.getItem(key) === null)
 
   const writes: RestorePlan['writes'] = []
   if (trips.length) writes.push([STORAGE_KEYS.tripHistory, JSON.stringify([...history.values()].sort((a, b) => b.startedAt - a.startedAt))])
   if (parking) writes.push([STORAGE_KEYS.parking, JSON.stringify(parking)])
   if (theme) writes.push([THEME_KEY, theme])
   if (wake !== null) writes.push([WAKE_KEY, savedWake])
+  if (refuels.length) writes.push([STORAGE_KEYS.refuels, JSON.stringify([...refuelsNow, ...refuels])])
+  if (maintenance) writes.push([STORAGE_KEYS.maintenance, JSON.stringify(maintenance)])
+  if (settings) writes.push([STORAGE_KEYS.settings, JSON.stringify(settings)])
   for (const key of otherKeys) writes.push([key, backup[key]])
 
-  return { trips, alreadyHere: candidates.length - trips.length, damaged: listed.length - listed.filter(isArchivedTrip).length, parking, theme, wake, otherKeys, writes }
+  return { trips, alreadyHere: candidates.length - trips.length, damaged: listed.length - listed.filter(isArchivedTrip).length, parking, theme, wake, refuels, maintenance, settings, otherKeys, writes }
 }
 
 /** Todo o nada: si algo no cabe, deja la tablet como estaba y devuelve false. */

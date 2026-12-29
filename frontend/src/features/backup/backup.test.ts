@@ -57,6 +57,43 @@ test('no cambia un aparcamiento por otro más antiguo ni acepta ajustes raros', 
   expect(planRestore({ cockpit_parking: '{"parkedAt":7000}' }).parking).toBeNull()
 })
 
+const refuel = (id: string) => ({ id, date: 1_000, liters: 30, totalPrice: 45, pricePerLiter: 1.5, odometerKm: 45_000, fullTank: true })
+const settings = (patch: object) => ({ voiceEnabled: true, fuelType: 'g95', speedWarningKph: null, ...patch })
+
+test('recupera repostajes, mantenimiento y ajustes sin perder los de la tablet', () => {
+  store('cockpit_refuels', [refuel('a'), refuel('b')])
+  store('cockpit_maintenance', { updatedAt: 5_000, items: { itv: { date: '2027-03-01' } } })
+  store('cockpit_settings', settings({ voiceEnabled: false, fuelType: 'diesel' }))
+  const backup = createBackup()
+  localStorage.clear()
+  store('cockpit_refuels', [refuel('b'), refuel('c')])
+  store('cockpit_maintenance', { updatedAt: 9_000, items: { itv: { date: '2028-03-01' } } })
+  const plan = planRestore(backup)
+  expect(plan.refuels.map(({ id }) => id)).toEqual(['a'])
+  expect(plan.maintenance).toBeNull()
+  expect(plan.settings).toMatchObject({ voiceEnabled: false, fuelType: 'diesel' })
+  expect(plan.otherKeys).toEqual([])
+  applyRestore(plan.writes)
+  expect(stored('cockpit_refuels').map(({ id }: { id: string }) => id)).toEqual(['b', 'c', 'a'])
+  expect(stored('cockpit_maintenance').items.itv.date).toBe('2028-03-01')
+  expect(planRestore(backup).writes).toEqual([])
+  localStorage.removeItem('cockpit_maintenance')
+  expect(planRestore(backup).maintenance).toMatchObject({ updatedAt: 5_000 })
+})
+
+test('descarta datos dañados y convierte los repostajes de la versión antigua', () => {
+  const plan = planRestore({
+    cockpit_refuels: JSON.stringify([{ id: 'x', liters: 'muchos' }, null, refuel('bueno')]),
+    cockpit_maintenance: '{"updatedAt":"ayer","items":{}}',
+    cockpit_settings: JSON.stringify({ voiceEnabled: 'sí', fuelType: 'agua', speedWarningKph: 9_000 }),
+  })
+  expect(plan.refuels.map(({ id }) => id)).toEqual(['bueno'])
+  expect(plan.maintenance).toBeNull()
+  expect(plan.settings).toBeNull()
+  const old = planRestore({ cockpit_fuel: JSON.stringify([{ km: 300, liters: 30, cost: 45, date: '2026-05-01T10:00:00.000Z' }]) })
+  expect(old.refuels).toEqual([{ id: 'antiguo-2026-05-01T10:00:00.000Z', date: Date.parse('2026-05-01T10:00:00.000Z'), liters: 30, totalPrice: 45, pricePerLiter: 1.5 }])
+})
+
 test('rechaza archivos que no son una copia', () => {
   for (const text of ['', 'hola', '5', 'null', '[]', '{}', '{"nombre":"otra cosa"}', '{"cockpit_theme":5}']) expect(parseBackup(text)).toBeNull()
 })

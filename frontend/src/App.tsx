@@ -6,9 +6,12 @@ import { DriveHud, EnginePanel, StatusStrip, TripPanel, VehicleStatus } from './
 import type { CockpitTab } from './components/cockpit.types'
 import { RoutePlanner, type DemoLocation } from './components/RoutePlanner'
 import { FoodStopsDialog } from './components/FoodStopsDialog'
+import { EmergencyDialog } from './components/EmergencyDialog'
 import { CockpitMap } from './features/map/CockpitMap'
 import { LA_LINEA, SAN_ROQUE } from './features/demo/constants'
-import { createFallbackRoute, fetchDemoRoute } from './features/map/route'
+import { createFallbackRoute, distanceBetween, fetchDemoRoute } from './features/map/route'
+import { rerouteWaitMs } from './features/map/reroute'
+import type { Coordinate } from './features/map/types'
 import { useDemoDrive } from './features/map/useDemoDrive'
 import { useRealDrive } from './features/map/useRealDrive'
 import { getGuidancePresentation, getNavigationInstruction, getVoiceGuidance, shouldAnnounceGuidance, type VoiceGuidance } from './features/map/navigation'
@@ -16,6 +19,7 @@ import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { useRouteContext } from './features/map/useRouteContext'
 import { useSpeech } from './hooks/useSpeech'
 import { useObd } from './hooks/useObd'
+import { useWakeLock } from './hooks/useWakeLock'
 import './App.css'
 
 function App() {
@@ -24,8 +28,10 @@ function App() {
   const [routeLabels, setRouteLabels] = useState({ from: 'La Línea', to: 'San Roque' })
   const [destination, setDestination] = useState<DemoLocation>({ label: 'San Roque', coordinate: SAN_ROQUE })
   const [rerouting, setRerouting] = useState(false)
+  const [rerouteFailed, setRerouteFailed] = useState(false)
   const [routePlannerOpen, setRoutePlannerOpen] = useState(false)
   const [foodDialogOpen, setFoodDialogOpen] = useState(false)
+  const [emergencyOpen, setEmergencyOpen] = useState(false)
   const [driveMode, setDriveMode] = useState<'demo' | 'real'>('demo')
   const demo = useDemoDrive({ route, autoPlay: false })
   const real = useRealDrive({ route, enabled: driveMode === 'real' })
@@ -36,17 +42,18 @@ function App() {
   const [theme, setTheme] = useState(() => localStorage.getItem('cockpit_theme') ?? 'dark')
   const [wakeWanted, setWakeWanted] = useState(() => localStorage.getItem('cockpit_wake') !== '0')
   const [hudMode, setHudMode] = useState(false)
-  const wakeLockRef = useRef<WakeLockSentinel | null>(null)
   const routeRequestRef = useRef<AbortController | null>(null)
   const maxSpeedRef = useRef(0)
   const spokenManeuversRef = useRef(new Map<string, VoiceGuidance['stage']>())
   const spokenMunicipalityRef = useRef('')
   const lastRerouteRef = useRef(0)
+  const lastRerouteCoordinateRef = useRef<Coordinate | null>(null)
   const latestGpsCoordinateRef = useRef(real.gpsCoordinate)
   const [clock, setClock] = useState(() => new Date())
   const { speak, stopSpeaking } = useSpeech('es-ES')
   const lastNavigationSpeechRef = useRef(0)
   const obd = useObd()
+  const wakeLock = useWakeLock(wakeWanted)
   const routeContext = useRouteContext(route, drive.telemetry.distanceM)
   const foodStopsAhead = selectFoodStopsAhead(routeContext.foodStops, drive.telemetry.distanceM)
 
@@ -125,33 +132,56 @@ function App() {
   }, [drive.telemetry.isPlaying, navigation.distanceM, routeContext.municipality, speed, speak])
 
   useEffect(() => {
-    if (driveMode !== 'real' || !real.offRouteSinceMs || !real.offRoute) return
-    const reroute = () => {
+    const offRouteSinceMs = real.offRouteSinceMs
+    if (driveMode !== 'real' || !offRouteSinceMs || !real.offRoute) return
+    let timer = 0
+    let controller: AbortController | null = null
+    // Mientras siga fuera de ruta se vuelve a intentar: un fallo de red no puede dejar la guía parada.
+    const tryReroute = () => {
       const gpsCoordinate = latestGpsCoordinateRef.current
-      if (routeRequestRef.current || Date.now() - lastRerouteRef.current < 15_000 || !gpsCoordinate) return
+      const waitMs = rerouteWaitMs({
+        nowMs: Date.now(),
+        offRouteSinceMs,
+        lastAttemptMs: lastRerouteRef.current,
+        busy: routeRequestRef.current !== null || !gpsCoordinate,
+        movedSinceRerouteM: gpsCoordinate && lastRerouteCoordinateRef.current
+          ? distanceBetween(lastRerouteCoordinateRef.current, gpsCoordinate)
+          : null,
+      })
+      if (waitMs > 0 || !gpsCoordinate) { timer = window.setTimeout(tryReroute, waitMs); return }
       lastRerouteRef.current = Date.now()
-      const controller = new AbortController()
-      routeRequestRef.current = controller
+      const request = new AbortController()
+      controller = request
+      routeRequestRef.current = request
       setRerouting(true)
       setRouteReady(false)
-      void fetchDemoRoute(gpsCoordinate, destination.coordinate, controller.signal)
+      void fetchDemoRoute(gpsCoordinate, destination.coordinate, request.signal)
         .then((nextRoute) => {
+          if (request.signal.aborted) return
+          lastRerouteCoordinateRef.current = gpsCoordinate
+          setRerouteFailed(false)
           setRoute(nextRoute)
           setRouteLabels({ from: 'Ubicación actual', to: destination.label })
         })
-        .catch(() => undefined)
+        .catch(() => {
+          if (request.signal.aborted) return
+          setRerouteFailed(true)
+          timer = window.setTimeout(tryReroute, 1_000)
+        })
         .finally(() => {
-          if (routeRequestRef.current === controller) {
+          if (routeRequestRef.current === request) {
             routeRequestRef.current = null
             setRerouting(false)
             setRouteReady(true)
           }
         })
     }
-    const delayMs = Math.max(0, real.offRouteSinceMs + 4_000 - Date.now())
-    if (delayMs === 0) { reroute(); return }
-    const timer = window.setTimeout(reroute, delayMs)
-    return () => window.clearTimeout(timer)
+    tryReroute()
+    return () => {
+      window.clearTimeout(timer)
+      controller?.abort()
+      setRerouteFailed(false)
+    }
   }, [destination, driveMode, real.offRoute, real.offRouteSinceMs])
   const resetTrip = () => {
     maxSpeedRef.current = 0
@@ -170,6 +200,7 @@ function App() {
   }
   const chooseDemoRoute = async (from: DemoLocation, to: DemoLocation) => {
     routeRequestRef.current?.abort()
+    lastRerouteCoordinateRef.current = null
     const controller = new AbortController()
     routeRequestRef.current = controller
     demo.reset()
@@ -224,16 +255,10 @@ function App() {
     setTheme(next)
     localStorage.setItem('cockpit_theme', next)
   }
-  const toggleWakeLock = async () => {
+  const toggleWakeLock = () => {
     const next = !wakeWanted
     setWakeWanted(next)
     localStorage.setItem('cockpit_wake', next ? '1' : '0')
-    if (next && 'wakeLock' in navigator) {
-      try { wakeLockRef.current = await navigator.wakeLock.request('screen') } catch { showTool('Pantalla encendida', 'El navegador no permitió mantener la pantalla encendida.') }
-    } else if (wakeLockRef.current) {
-      await wakeLockRef.current.release()
-      wakeLockRef.current = null
-    }
   }
   const toggleFullscreen = async () => {
     try {
@@ -246,6 +271,8 @@ function App() {
     localStorage.setItem('cockpit_parking', JSON.stringify({ id: `parking-${Date.now()}`, parkedAt: Date.now(), location: { latitude, longitude, timestamp: Date.now() } }))
     showTool('¿Dónde aparqué?', `Posición guardada: ${latitude.toFixed(5)}, ${longitude.toFixed(5)}.`)
   }
+  // Refleja si el bloqueo está concedido de verdad, no solo si se ha pedido.
+  const wakeLabel = !wakeWanted ? 'Desactivada' : wakeLock.active ? 'Activada' : wakeLock.supported ? 'No concedida' : 'No compatible'
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
   const menuSections: SideMenuSection[] = [
     { id: 'faults', label: 'Averías', items: [
@@ -273,11 +300,11 @@ function App() {
     { id: 'screen', label: 'Pantalla y sistema', items: [
       { id: 'fullscreen', label: 'Pantalla completa', subtitle: 'Ocultar las barras del navegador', icon: '⛶', onSelect: () => { void toggleFullscreen() } },
       { id: 'theme', label: 'Tema', subtitle: 'Claro, oscuro o automático', icon: '☼', state: themeLabel, onSelect: cycleTheme },
-      { id: 'wake', label: 'Pantalla siempre encendida', subtitle: 'Evitar el bloqueo de la tablet', icon: '◐', state: wakeWanted ? 'Activada' : 'Desactivada', onSelect: () => { void toggleWakeLock() } },
-      { id: 'settings', label: 'Ajustes', subtitle: 'Unidades, voz y límites', icon: '⚙', onSelect: () => showTool('Ajustes', `Tema: ${themeLabel}. Pantalla encendida: ${wakeWanted ? 'sí' : 'no'}. Los ajustes permanecen guardados en esta tablet.`) },
+      { id: 'wake', label: 'Pantalla siempre encendida', subtitle: 'Evitar el bloqueo de la tablet', icon: '◐', state: wakeLabel, onSelect: toggleWakeLock },
+      { id: 'settings', label: 'Ajustes', subtitle: 'Unidades, voz y límites', icon: '⚙', onSelect: () => showTool('Ajustes', `Tema: ${themeLabel}. Pantalla siempre encendida: ${wakeLabel.toLocaleLowerCase('es')}. Los ajustes permanecen guardados en esta tablet.`) },
       { id: 'backup', label: 'Copia de seguridad', subtitle: 'Exportar los datos de la tablet', icon: '⇧', onSelect: exportBackup },
       { id: 'hud', label: 'Modo HUD', subtitle: 'Reflejar en el parabrisas', icon: '◇', state: hudMode ? 'Activado' : 'Normal', onSelect: () => setHudMode((active) => !active) },
-      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'SOS', danger: true, onSelect: () => showTool('Emergencia 112', `Ubicación actual: ${drive.telemetry.coordinate[1].toFixed(5)}, ${drive.telemetry.coordinate[0].toFixed(5)}. En una emergencia real llama al 112.`) },
+      { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'SOS', danger: true, onSelect: () => setEmergencyOpen(true) },
     ] },
   ]
 
@@ -296,8 +323,9 @@ function App() {
               : real.error ? 'GPS SIN CONEXIÓN' : real.hasFix ? `GPS REAL · ±${Math.round(real.accuracyM ?? 0)} M` : 'BUSCANDO GPS…'
           }</div>
           {driveMode === 'real' && real.error && <p className="cockpit-gps-error">{real.error}</p>}
-          {driveMode === 'real' && real.offRoute && <p className="cockpit-gps-warning">{rerouting ? 'Recalculando ruta…' : 'Fuera de ruta · recalculado automático'}</p>}
-          <Speedometer speed={speed} speedLimit={route.points.find((point) => point.distanceM >= drive.telemetry.distanceM)?.speedLimitKph ?? 50} size={230} />
+          {driveMode === 'real' && real.offRoute && <p className="cockpit-gps-warning">{rerouting ? 'Recalculando ruta…' : rerouteFailed ? 'Fuera de ruta · no se pudo recalcular, reintentando' : 'Fuera de ruta · se recalculará enseguida'}</p>}
+          {/* Sin señal de límite: la app no tiene ninguna fuente fiable de límites reales. */}
+          <Speedometer speed={speed} size={230} />
           <Tachometer rpm={rpm} size={188} />
           <button className="cockpit-route-select-button" type="button" onClick={() => setRoutePlannerOpen(true)}>↗ {routeLabels.from} → {routeLabels.to}</button>
           <button className="cockpit-demo-button" type="button" disabled={!routeReady} onClick={drive.telemetry.isPlaying ? drive.pause : drive.play}>
@@ -323,6 +351,7 @@ function App() {
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
       {routePlannerOpen && <RoutePlanner fromLabel={driveMode === 'real' ? 'Ubicación actual' : routeLabels.from} toLabel={routeLabels.to} onClose={() => setRoutePlannerOpen(false)} onApply={chooseDemoRoute} />}
       {foodDialogOpen && <FoodStopsDialog stops={foodStopsAhead} currentDistanceM={drive.telemetry.distanceM} loading={routeContext.foodLoading} error={routeContext.foodError} onClose={() => setFoodDialogOpen(false)} />}
+      {emergencyOpen && <EmergencyDialog lastKnown={real.lastFix} onClose={() => setEmergencyOpen(false)} />}
       {tool && <ToolDialog title={tool.title} text={tool.text} onClose={() => setTool(null)} />}
     </main>
   )

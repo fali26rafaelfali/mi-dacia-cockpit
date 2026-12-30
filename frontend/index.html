@@ -7,6 +7,16 @@
     <meta name="theme-color" content="#0b0e12" />
     <meta name="description" content="Cockpit de conducción y navegación para Dacia Sandero" />
     <title>Mi Dacia — Cockpit</title>
+    <script>
+      // Si se abre justo mientras se instala una versión nueva, la página de antes pide un programa que ya no
+      // está y se quedaba en blanco. Se vuelve a cargar una sola vez, por si lo que falla es otra cosa.
+      addEventListener('error', ({ target }) => {
+        if (!(target instanceof HTMLScriptElement) || target.type !== 'module') return
+        if (Date.now() - Number(sessionStorage.getItem('cockpit_reloaded')) < 60_000) return
+        sessionStorage.setItem('cockpit_reloaded', String(Date.now()))
+        location.reload()
+      }, true)
+    </script>
   </head>
   <body>
     <div id="root"></div>

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { KnownPosition } from '../core/emergency'
 import { formatKm } from '../core/format'
 import type { Destination, Places } from '../core/types'
-import { distanceBetween } from '../features/map/route'
+import { distanceBetween, NoRoadError } from '../features/map/route'
 import type { Coordinate } from '../features/map/types'
 import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
 import { missingNumber, searchPlaces } from '../features/places/search'
@@ -118,7 +118,7 @@ function PlaceSearch({ label, near, measureFrom, disabled, busyOn, onPick, child
   return <>
     <form className="cockpit-place-search" role="search" onSubmit={search}>
       <label htmlFor={id}>{label}</label>
-      <input ref={inputRef} id={id} value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value) clear() }} autoComplete="off" enterKeyHint="search" placeholder="Calle y pueblo o negocio" />
+      <input ref={inputRef} id={id} value={query} onChange={(event) => { setQuery(event.target.value); if (!event.target.value) clear() }} autoComplete="off" enterKeyHint="search" placeholder="Calle y pueblo, negocio o «farmacia»" />
       <button type="submit" className="cockpit-button" disabled={searching || disabled}><Icon name="search" size={20} />{searching ? 'Buscando…' : 'Buscar'}</button>
     </form>
     {error && <p className="cockpit-dialog__error" role="alert">{error}</p>}
@@ -188,7 +188,9 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
       setBusy({ key, text: 'Calculando ruta…', canClose: false })
       await (origin ? onRoute(origin, to) : onGoFromHere(start, to))
     } catch (reason) {
-      setError(reason instanceof Notice ? reason.message : 'No se pudo calcular la ruta. Comprueba la conexión y vuelve a intentarlo.')
+      setError(reason instanceof Notice ? reason.message
+        : reason instanceof NoRoadError ? `No hay carretera hasta ${to.label}${reason.gapM === null ? '' : `: la ruta se quedaría a ${formatKm(reason.gapM)}`}. Si hay que coger un barco, elige el puerto como destino.`
+        : 'No se pudo calcular la ruta. Comprueba la conexión y vuelve a intentarlo.')
       setBusy(null)
     }
   }

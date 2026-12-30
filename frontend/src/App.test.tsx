@@ -746,3 +746,25 @@ test('cerrar mientras busca el GPS cancela el viaje', async () => {
   expect(isReal()).toBe(false)
   expect(savedPlaces()).toBeNull()
 })
+
+test('si no hay carretera hasta el destino lo dice, y no toca la ruta que había', async () => {
+  answerSearch([inventedPlace('Isla inventada', -5.31, 35.89)])
+  const answered = fetch
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    const response = await answered(url, options)
+    if (!String(url).includes('-5.31,35.89')) return response
+    // El servidor da la ruta por buena aunque acabe en la costa.
+    return new Response(JSON.stringify({ ...await response.json(), waypoints: [{ distance: 3 }, { distance: 22_697 }] }))
+  }))
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  write('Buscar destino', 'isla inventada')
+  fireEvent.click(screen.getByRole('button', { name: 'Buscar' }))
+  await wait(1_500)
+  fireEvent.click(screen.getByRole('button', { name: /^Isla inventada/ }))
+  await answerPosition(-5.41, 36.21)
+  expect(screen.getByRole('alert').textContent).toMatch(/No hay carretera hasta Isla inventada: la ruta se quedaría a 22,7 km.*elige el puerto/)
+  expect(screen.getAllByText('La Línea → San Roque').length).toBeGreaterThan(0)
+  expect(savedPlaces()?.recent ?? []).toEqual([])
+})

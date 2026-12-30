@@ -73,6 +73,9 @@
 /* ---------- Botones ---------- */
 .cockpit-shell button,.cockpit-shell a{touch-action:manipulation;-webkit-tap-highlight-color:transparent}
 .cockpit-shell button{cursor:pointer}
+/* Al arrastrar el dedo por la pantalla se quedaba el texto marcado en azul. En las ventanas sí se puede copiar. */
+.cockpit-shell{-webkit-user-select:none;user-select:none}
+.cockpit-shell input,.cockpit-shell textarea,.cockpit-dialog{-webkit-user-select:text;user-select:text}
 .cockpit-shell button:disabled{cursor:not-allowed;opacity:.5}
 .cockpit-button,.cockpit-icon-button,.cockpit-chip-button,.cockpit-route-select-button,.cockpit-quick-actions button,.cockpit-map-tools button,.cockpit-segmented button,.cockpit-side-menu__item{transition:background-color .15s ease,color .15s ease,transform .1s ease}
 .cockpit-button:active,.cockpit-icon-button:active,.cockpit-chip-button:active,.cockpit-quick-actions button:active,.cockpit-map-tools button:active{transform:scale(.97)}

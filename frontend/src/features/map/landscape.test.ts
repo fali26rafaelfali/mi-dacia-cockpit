@@ -1,10 +1,12 @@
 import type { CustomLayerInterface, Map as MapLibreMap } from 'maplibre-gl'
-import { expect, test, vi } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import type { BuildingLayer } from './buildingLayer'
 import { installLandscape, putNamesOnGround, setLandscapeWeather, showFromInside, showPhoto } from './landscape'
 
 const STYLE = ['background', 'water', 'landuse_residential', 'demo-route-line', 'building-3d', 'boundary_3', 'highway-name-minor', 'highway-name-major', 'highway-shield-non-us', 'place-city']
 const USUAL = ['!', ['has', 'hide_3d']]
+
+afterEach(() => { vi.useRealTimers() })
 
 /** Un mapa de mentira que solo recuerda el orden de sus capas y sus colores. */
 function fakeMap() {
@@ -24,6 +26,7 @@ function fakeMap() {
     setFilter: (_: string, value: unknown) => { filter = value },
     setPaintProperty: (layer: string, property: string, value: unknown) => paint.set(`${layer} ${property}`, value),
     setLayoutProperty: (layer: string, _: string, value: unknown) => visibility.set(layer, value), getLayoutProperty: (layer: string) => visibility.get(layer),
+    getStyle: () => ({ layers: [] }),
     setLight: vi.fn(), setSky: vi.fn(), on: vi.fn(), once: vi.fn(),
   }
   return { map: map as unknown as MapLibreMap, order, own, paint, visibility, filter: () => filter }
@@ -77,6 +80,18 @@ test('en Paisaje los nombres de calle quedan detrás de las casas y al salir vue
   expect(order).toEqual(usual)
 })
 
+test('las montañas van detrás de todo menos del cielo, y con la foto no se pintan las laderas', () => {
+  const { map, order, visibility } = fakeMap()
+  order.splice(1, 0, 'terrain-slopes')
+  installLandscape(map)
+  expect(order.slice(0, 3)).toEqual(['sky-backdrop', 'mountains', 'background'])
+  expect(order).toContain('terrain-slopes')
+  showPhoto(map, true)
+  expect(visibility.get('terrain-slopes')).toBe('none')
+  showPhoto(map, false)
+  expect(visibility.get('terrain-slopes')).toBe('visible')
+})
+
 test('de noche se oscurece el suelo y se aclara la ruta', () => {
   const { map, paint } = fakeMap()
   installLandscape(map)
@@ -86,6 +101,31 @@ test('de noche se oscurece el suelo y se aclara la ruta', () => {
   setLandscapeWeather(map, { isDay: false, code: 0, fog: false })
   expect(paint.get('background background-color')).not.toBe(ground)
   expect(paint.get('demo-route-line line-color')).not.toBe(route)
+})
+
+test('la lluvia va por delante de las casas y por detrás de nombres y señales', () => {
+  const { map, order } = fakeMap()
+  installLandscape(map)
+  expect(order.indexOf('rain')).toBeGreaterThan(order.indexOf('building-facades'))
+  expect(order.indexOf('rain')).toBeLessThan(order.indexOf('highway-shield-non-us'))
+  expect(order.indexOf('rain')).toBeLessThan(order.indexOf('place-city'))
+})
+
+test('al empezar a llover el cielo cambia a pasos y el suelo no se repinta', () => {
+  vi.useFakeTimers()
+  const { map } = fakeMap()
+  installLandscape(map)
+  setLandscapeWeather(map, { isDay: true, code: 1, fog: false })
+  const [setSky, setPaint] = [vi.mocked(map.setSky), vi.spyOn(map, 'setPaintProperty')]
+  setSky.mockClear()
+  setLandscapeWeather(map, { isDay: true, code: 65, fog: false, rain: 1 }, true)
+  // No salta: la primera imagen es la de antes.
+  expect(setSky).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(20_000)
+  expect(setSky.mock.calls.length).toBeGreaterThan(20)
+  // Tocar cualquier color del suelo obliga a MapLibre a repintar todo el terreno.
+  const ground = setPaint.mock.calls.filter(([layer, property]) => /color/.test(property) && !/mountain|sky|rain/.test(layer))
+  expect(new Set(ground.map((call) => JSON.stringify(call))).size).toBeLessThanOrEqual(new Set(ground.map(([layer, property]) => layer + property)).size)
 })
 
 test('desde dentro del coche los edificios se dibujan enteros, y al salir vuelven a como estaban', () => {

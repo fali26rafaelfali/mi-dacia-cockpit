@@ -5,7 +5,7 @@ import { cameraOf, compile, type Program } from './buildingProgram'
 import { BuildingRelief, type NearView } from './buildingRelief'
 import { BUILDING_VERTEX, buildingFragment, DEPTH_FRAGMENT, DETAIL_PX, ROAD_REACH_M, SHADOW_FRAGMENT, SHADOW_VERTEX } from './buildingShaders'
 import { CHUNKS, CHUNK_FIELDS, metresPerUnit, PLACE_STEPS, TILE_UNITS, VERTEX_BYTES } from './buildingShapes'
-import { createDrawQuality } from './drawQuality'
+import { createDrawQuality, mapQuality } from './drawQuality'
 import { HORIZON_BLEND, type LandscapeLight } from './landscapeLight'
 import { mercator, RouteCorridor, type Spot } from './routeCorridor'
 import { laneMeasures, metresToPixels } from './scale'
@@ -122,7 +122,7 @@ export class BuildingLayer implements CustomLayerInterface {
   onGiveUp: (reason: string) => void = () => undefined
   private readonly source: BuildingSource
   private readonly corridor = new RouteCorridor()
-  private readonly quality = createDrawQuality()
+  private quality = createDrawQuality()
   private worker: Worker | null = null
   private map: MapLibreMap | null = null
   private gl: WebGL2RenderingContext | null = null
@@ -170,6 +170,7 @@ export class BuildingLayer implements CustomLayerInterface {
   onAdd(map: MapLibreMap, gl: WebGL2RenderingContext): void {
     this.map = map
     this.gl = gl
+    this.quality = mapQuality(map)
     const fragment = (corridor: boolean, plain: boolean) => compile(gl, BUILDING_VERTEX, buildingFragment({ corridor, plain }))
     try {
       this.programs = {

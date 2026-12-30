@@ -1,5 +1,16 @@
+import type { Map as MapLibreMap } from 'maplibre-gl'
+
 /** 3: todo. 2: sin el relieve de cerca. 1: además, sin sombras ni pretiles. 0: volúmenes con su color, sin fachadas. */
 export type DrawQuality = 0 | 1 | 2 | 3
+
+const shared = new WeakMap<MapLibreMap, ReturnType<typeof createDrawQuality>>()
+
+/** La misma para todo lo que se dibuja en un mapa. La miden los edificios; las demás capas solo preguntan el nivel. */
+export function mapQuality(map: MapLibreMap): ReturnType<typeof createDrawQuality> {
+  const quality = shared.get(map) ?? createDrawQuality()
+  shared.set(map, quality)
+  return quality
+}
 
 const SAMPLE = 45
 /** Tiempo medio por imagen a partir del cual se baja de cada nivel. */

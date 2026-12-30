@@ -5,6 +5,7 @@ import { planRoadside, type OsmElement } from './roadside'
 import { overpassEndpoints } from './routePlaces'
 import { metresToPixels } from './scale'
 import { PLATE_PX, addSignImages } from './signIcons'
+import { lightOf } from './landscape'
 import { TreeLayer } from './treeLayer'
 import type { DriveRoute } from './types'
 import { projectOnRoute } from './vehicleMotion'
@@ -73,7 +74,7 @@ export function installOsmFurniture(map: MapLibreMap): void {
     filter: ['==', ['get', 'kind'], 'zebra'],
     paint: { 'fill-color': '#ffffff', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 17, 0, 17.6, .92] },
   })
-  const trees = new TreeLayer('osm-trees')
+  const trees = new TreeLayer('osm-trees', lightOf)
   map.addLayer(trees)
   furniture.set(map, { trees, batches: [], peaks: [], arranged: false })
   // Si la tablet reinicia la tarjeta gráfica, MapLibre rehace sus capas, pero no las propias.

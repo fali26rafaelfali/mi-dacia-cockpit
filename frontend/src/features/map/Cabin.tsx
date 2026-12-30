@@ -1,7 +1,8 @@
-import type { RefObject } from 'react'
+import { useLayoutEffect, useRef, type RefObject } from 'react'
 import { Icon, type IconName } from '../../components/Icon'
 import { decimal } from '../../core/format'
 import { CABIN, CABIN_PX, cabinImage, placeFlatOn, placeOn, type CabinLayout } from './seatView'
+import { BLADES, bladePlace, watchWipers } from './wipers'
 
 export interface DashReadings {
   speedKph: number
@@ -22,18 +23,32 @@ const PLACES = {
   screen: placeFlatOn(CABIN.screen, SCREEN.width, SCREEN.height),
   wheel: placeOn(CABIN.wheel, WHEEL_PX, WHEEL_PX),
 }
+/** El capó va aparte, en su trozo de la imagen: las escobillas pasan por delante de él y por detrás del salpicadero. */
+const HOOD = { src: `${import.meta.env.BASE_URL}capo.webp`, style: { left: 500, top: 421.875, width: 875, height: 78.125 } }
+const WIPER = { width: 600, height: 14 }
 const MAX_RPM = 7_000
 const RED_RPM = 5_500
 
 /** «1,2 kilómetros» no cabe en un reloj. */
 const short = (distance: string) => distance.replace(/ kil[óo]metros?/, ' km').replace(/ metros?/, ' m')
 
+// Para que al entrar ya esté cargado, como el resto del interior.
+if (typeof Image !== 'undefined') new Image().src = HOOD.src
+
 /** Interior del coche. Los datos son los mismos de los relojes de siempre, así que el lector de pantalla no los repite. */
 export function Cabin({ layout, wheelRef, dash }: { layout: CabinLayout; wheelRef: RefObject<HTMLImageElement | null>; dash: DashReadings }) {
   const { image: box } = layout
   const turning = Math.min(1, (dash.rpm ?? 0) / MAX_RPM)
+  const wipersRef = useRef<(HTMLElement | null)[]>([])
+  // Las mueve la lluvia en cada imagen, sin pasar por React.
+  useLayoutEffect(() => watchWipers((angle) => BLADES.forEach((blade, index) => {
+    const wiper = wipersRef.current[index]
+    if (wiper) wiper.style.transform = placeOn(bladePlace(blade, angle), WIPER.width, WIPER.height)
+  })), [])
   return (
     <div className="cockpit-cabin" aria-hidden="true" style={{ width: CABIN_PX.width, height: CABIN_PX.height, transform: `translate(${box.left}px, ${box.top}px) scale(${box.width / CABIN_PX.width})` }}>
+      <img className="cockpit-cabin__hood" src={HOOD.src} alt="" style={HOOD.style} />
+      {BLADES.map((blade, index) => <i key={blade.x} className="cockpit-cabin__wiper" ref={(element) => { wipersRef.current[index] = element }} style={WIPER} />)}
       <img className="cockpit-cabin__shell" src={cabinImage('cabina')} alt="" />
       <div className="cockpit-cabin__cluster" style={{ ...CLUSTER, transform: PLACES.cluster }}>
         <svg viewBox="0 0 492 200" width="492" height="200">

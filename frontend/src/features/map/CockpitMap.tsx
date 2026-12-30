@@ -3,20 +3,21 @@ import * as maplibregl from 'maplibre-gl'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
-import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
+import type { DriveRoute, DriveTelemetry } from './types'
 import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCamera } from './animateDriveMap'
 import { Cabin, type DashReadings } from './Cabin'
 import { createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
-import { installLandscape, keepRouteClear, putNamesOnGround, relight, setLandscapeWeather, showPhoto } from './landscape'
-import { installAdaptiveQuality, loadRealWeather, type MapWeather } from './MapEnvironment'
+import { installLandscape, keepRouteClear, putNamesOnGround, relight, showPhoto } from './landscape'
+import { installBusinessSigns, type Business, type BusinessSigns } from './businessSigns'
+import { installAdaptiveQuality } from './MapEnvironment'
 import { COVERED, pitchForZoom } from './followCamera'
 import { labelInSpanish } from './mapLabels'
-import { distanceBetween } from './route'
 import { installRouteLayers, scaleRoute, showRoute } from './routeLayers'
 import { cabinLayout, enterSeat, leaveSeat, preloadCabin, type CabinLayout } from './seatView'
 import { enterGodsEyeView, installGodsEyeLayers, leaveGodsEyeView, loadAircraftNear } from './GodsEyeView'
+import { followWeather, type ShownWeather } from './weatherDrive'
 
 maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}assets/maplibre-gl-worker.mjs`)
 
@@ -28,8 +29,6 @@ function MapTool({ label, icon, pressed, disabled, onClick }: { label: string; i
 const ATTRIBUTION_VISIBLE_MS = 6_000
 /** Una casa de diez metros mide así unos 7 píxeles y un bloque de pisos 20. A 14,5 era la mitad y no se distinguían. */
 const LANDSCAPE_ZOOM = 15.5
-/** El tiempo no cambia por recalcular la ruta: solo se vuelve a pedir si se ha ido lejos. */
-const WEATHER_AREA_M = 15_000
 
 /** Ruta entera a la vista, antes de salir. */
 function showOverview(map: MapLibreMap, route: DriveRoute) {
@@ -50,16 +49,24 @@ interface CockpitMapProps {
   inside: boolean
   onEnter: () => void
   dash: DashReadings
+  /** El negocio que tiene la tarjeta abierta. */
+  businessId?: number | null
+  /** Se ha tocado un cartel, o el mapa donde no hay ninguno. */
+  onBusiness?: (business: Business | null) => void
 }
 
-export function CockpitMap({ route, telemetry, liveTelemetry, municipality, inside, onEnter, dash }: CockpitMapProps) {
+export function CockpitMap({ route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness }: CockpitMapProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
   const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carCanvas: CarCanvas; ground: HTMLElement; pinCar: HTMLElement } | null>(null)
   const cameraRef = useRef<DriveCamera | null>(null)
   const memoryRef = useRef<CameraMemory>({ follow: false, manualZoom: null, playing: false })
-  const weatherAtRef = useRef<Coordinate | null>(null)
+  const weatherRef = useRef<ReturnType<typeof followWeather> | null>(null)
+  const signsRef = useRef<BusinessSigns | null>(null)
+  /** El mapa se crea una sola vez, y al pasar de la demo al GPS cambian. */
+  const signsInputRef = useRef({ liveTelemetry, onBusiness })
+  useEffect(() => { signsInputRef.current = { liveTelemetry, onBusiness } })
   const [ready, setReady] = useState(false)
   const [away, setAway] = useState(false)
   const [close, setClose] = useState(false)
@@ -69,9 +76,8 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
   const steeringRef = useRef<HTMLImageElement>(null)
   const insideRef = useRef(false)
   const steer = useCallback((degrees: number) => { if (steeringRef.current) steeringRef.current.style.transform = `rotate(${degrees.toFixed(2)}deg)` }, [])
-  const [weather, setWeather] = useState<MapWeather>()
-  /** No se pudo saber el de la ruta nueva; la luz se queda como estaba. */
-  const [weatherFailed, setWeatherFailed] = useState(false)
+  /** El de donde va el coche, y si va a llover más adelante. */
+  const [{ weather, failed: weatherFailed, notice }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null })
   const [altitude, setAltitude] = useState<number | null>(null)
   const [landscape, setLandscape] = useState(false)
   const landscapeRef = useRef(false)
@@ -97,8 +103,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     satelliteRef.current = next
     setSatellite(next)
     if (map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', next ? 'visible' : 'none')
-    // Con satélite ya se ve el relieve real, así que apagamos el sombreado sintético.
-    if (map.getLayer('terrain-slopes')) map.setLayoutProperty('terrain-slopes', 'visibility', next ? 'none' : 'visible')
   }
   const refreshGlobalContacts = async () => {
     const map = mapRef.current
@@ -124,6 +128,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     landscapeRef.current = next
     setGlobalView(next)
     setLandscape(next)
+    if (next) onBusiness?.(null)
     if (next) {
       previousSatelliteRef.current = satelliteRef.current
       if (map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', 'visible')
@@ -185,7 +190,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     markerNode.append(markerBubble, markerTip, closeCar)
     const map = new maplibregl.Map({
       container: hostRef.current,
-      style: OPENFREEMAP_LIBERTY,
       center: [...DEMO_MAP_INITIAL_VIEW.center],
       zoom: DEMO_MAP_INITIAL_VIEW.zoom,
       pitch: DEMO_MAP_INITIAL_VIEW.pitch,
@@ -193,6 +197,8 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       pixelRatio: Math.min(window.devicePixelRatio || 1, 1.5),
       maxTileCacheSize: 96,
       maxZoom: 21,
+      // De cerca parte las calles en trozos de zoom 16, con 15 m de margen: en los de 17 la autovía no cabía y se veía el corte.
+      zoomLevelsToOverscale: 5,
       maxPitch: 75,
       attributionControl: false,
       // Con dos dedos solo se acerca o se aleja: el mapa se giraba y se inclinaba sin querer.
@@ -202,6 +208,9 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       bearingSnap: 0,
       locale: { 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Map.Title': 'Mapa' },
     })
+    // Los cambios de color y de ancho, de una vez: MapLibre guarda ya dibujado el suelo de cada tesela, y con su
+    // transición de 0,3 s algunas se quedaban a medio cambiar, con la carretera marrón o la ruta de otro ancho.
+    map.setStyle(OPENFREEMAP_LIBERTY, { transformStyle: (_before, style) => ({ ...style, transition: { duration: 0, delay: 0 } }) })
     map.setMissingStyleImageResolver((imageId) => {
       if (!map.hasImage(imageId)) {
         map.addImage(imageId, { width: 1, height: 1, data: new Uint8Array([0, 0, 0, 0]) })
@@ -271,16 +280,28 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       stopAdaptiveQuality = installAdaptiveQuality(map)
       installRouteLayers(map)
       installGodsEyeLayers(map)
+      try {
+        signsRef.current = installBusinessSigns(map, {
+          live: () => signsInputRef.current.liveTelemetry.current,
+          following: () => memoryRef.current.follow,
+          onPick: (business) => signsInputRef.current.onBusiness?.(business),
+        })
+      } catch (error) {
+        console.warn('[Negocios]', error)
+      }
       setReady(true)
     })
     return () => {
       setReady(false)
-      weatherAtRef.current = null
+      weatherRef.current?.stop()
+      weatherRef.current = null
       window.clearTimeout(foldAttribution)
       if (globalRefreshRef.current !== null) window.clearInterval(globalRefreshRef.current)
       globalRefreshRef.current = null
       globalAbortRef.current?.abort()
       stopAdaptiveQuality()
+      signsRef.current?.stop()
+      signsRef.current = null
       photorealRef.current?.destroy()
       photorealRef.current = null
       marker.remove()
@@ -314,6 +335,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     showRoute(map, route)
     if (insideRef.current) scaleRoute(map, route, true)
     keepRouteClear(map, route)
+    signsRef.current?.setRoute(route)
     // En el fotograma siguiente ya se sabe si se está circulando con esta ruta o solo mirándola.
     const frame = requestAnimationFrame(() => {
       if (liveTelemetry.current.isPlaying || globalViewRef.current || insideRef.current) return
@@ -321,17 +343,8 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       showOverview(map, route)
     })
     const controller = new AbortController()
-    const start = route.points[0].coordinate
-    if (!weatherAtRef.current || distanceBetween(weatherAtRef.current, start) > WEATHER_AREA_M) {
-      loadRealWeather(start, controller.signal).then((current) => {
-        weatherAtRef.current = start
-        setLandscapeWeather(map, current)
-        setWeather(current)
-        setWeatherFailed(false)
-      }).catch(() => {
-        if (!controller.signal.aborted) setWeatherFailed(true)
-      })
-    }
+    weatherRef.current ??= followWeather({ map, live: liveTelemetry, isAway: () => globalViewRef.current, onChange: setWeather })
+    weatherRef.current.setRoute(route)
     loadRealOsmFurniture(map, route, controller.signal).catch((error: unknown) => {
       if (!controller.signal.aborted) console.warn('[Mobiliario OSM]', error)
     })
@@ -353,6 +366,16 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     showPhoto(map, photo)
     if (satellite && map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', photo ? 'visible' : 'none')
   }, [ready, satellite, globalView, inside])
+
+  const night = weather ? !weather.isDay : false
+  useEffect(() => {
+    const signs = signsRef.current
+    if (!ready || !signs) return
+    signs.setNight(night)
+    signs.setHidden(globalView)
+    signs.setInside(inside)
+    signs.select(businessId)
+  }, [ready, night, globalView, inside, businessId])
 
   useEffect(() => { if (close) preloadCabin() }, [close])
 
@@ -401,7 +424,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
   }, [inside, ready, steer])
 
   const className = ['cockpit-map-wrap', globalView && 'cockpit-map-wrap--global', cabin && 'cockpit-map-wrap--inside',
-    weather && !weather.isDay && 'cockpit-map-wrap--night', weather?.wet && 'cockpit-map-wrap--wet', weather?.fog && 'cockpit-map-wrap--fog'].filter(Boolean).join(' ')
+    weather && !weather.isDay && 'cockpit-map-wrap--night', weather?.fog && 'cockpit-map-wrap--fog'].filter(Boolean).join(' ')
   return (
     <div className={className} ref={wrapRef}>
       <div className="cockpit-map" ref={hostRef} />
@@ -424,7 +447,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       </div>
       <div className="cockpit-map-place">
         <span className="cockpit-map-place__street"><Icon name="pin" size={18} /><span><strong>{telemetry.roadName || 'Vía sin nombre'}</strong><small>{municipality === null ? 'Localidad no disponible' : municipality || 'Buscando localidad…'}</small></span></span>
-        <span><Icon name="cloud" size={16} />{weatherFailed ? 'Tiempo no disponible' : weather ? `${weather.label} · ${Math.round(weather.temperatureC)} °C` : 'Tiempo real…'}</span>
+        <span><Icon name="cloud" size={16} />{weatherFailed ? 'Tiempo no disponible' : weather ? [weather.label, `${Math.round(weather.temperatureC)} °C`, notice].filter(Boolean).join(' · ') : 'Tiempo real…'}</span>
         {altitude !== null && <span><Icon name="mountain" size={16} />{altitude} m</span>}
       </div>
       {globalView && (

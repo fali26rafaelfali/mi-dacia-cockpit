@@ -96,13 +96,12 @@ test('al salir el mapa queda como estaba', () => {
   ]
   const paint: Record<string, unknown> = { road_minor_casing: '#aaa49c', road_minor: '#fff', road_major_rail: '#bbb' }
   const shown: Record<string, string> = {}
-  const limits = { pitch: 75, zoom: 21, fov: 36.87, clamped: true }
+  const limits = { pitch: 75, fov: 36.87, clamped: true }
   const map = {
     getStyle: () => ({ layers }), getLayer: () => undefined,
     getPaintProperty: (id: string) => paint[id], setPaintProperty: (id: string, _: string, value: unknown) => { paint[id] = value },
     setLayoutProperty: (id: string, _: string, value: string) => { shown[id] = value },
     getMaxPitch: () => limits.pitch, setMaxPitch: (value: number) => { limits.pitch = value },
-    getMaxZoom: () => limits.zoom, setMaxZoom: (value: number) => { limits.zoom = value },
     getVerticalFieldOfView: () => limits.fov, setVerticalFieldOfView: (value: number) => { limits.fov = value },
     setCenterClampedToGround: (value: boolean) => { limits.clamped = value }, dragPan: { enable: vi.fn(), disable: vi.fn() },
   } as unknown as MapLibreMap
@@ -116,7 +115,7 @@ test('al salir el mapa queda como estaba', () => {
   expect(paint.road_major_rail).toBe('#bbb')
   expect(shown).toEqual({ label_town: 'none' })
   leaveSeat(map, route)
-  expect(limits).toEqual({ pitch: 75, zoom: 21, fov: 36.87, clamped: true })
+  expect(limits).toEqual({ pitch: 75, fov: 36.87, clamped: true })
   expect(paint).toEqual({ road_minor_casing: '#aaa49c', road_minor: '#fff', road_major_rail: '#bbb' })
   expect(shown).toEqual({ label_town: 'visible' })
 })

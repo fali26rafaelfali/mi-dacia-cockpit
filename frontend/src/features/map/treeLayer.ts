@@ -1,4 +1,5 @@
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap, type MapSourceDataEvent } from 'maplibre-gl'
+import { NIGHT_WINDOWS, type LandscapeLight, type Rgb } from './landscapeLight'
 import { TREE_KINDS, type StreetLamp, type StreetTree } from './roadside'
 import type { Coordinate } from './types'
 
@@ -79,6 +80,7 @@ precision mediump float;
 uniform sampler2D u_sheet;
 uniform highp float u_part;
 uniform float u_opacity;
+uniform vec4 u_tint;
 in vec2 v_uv;
 out vec4 color;
 void main() {
@@ -89,7 +91,8 @@ void main() {
   vec4 leaf = texture(u_sheet, v_uv, -.5);
   // Primero lo macizo, que tapa a lo de detrás; luego los bordes finos, que solo se funden.
   if (u_part < 1.5 ? leaf.a < .5 : leaf.a >= .5 || leaf.a < .02) discard;
-  color = leaf * u_opacity;
+  float grey = dot(leaf.rgb, vec3(.3, .59, .11));
+  color = vec4(mix(leaf.rgb, vec3(grey), u_tint.a) * u_tint.rgb, leaf.a) * u_opacity;
 }`
 
 interface Placed {
@@ -132,13 +135,23 @@ export function treeLook({ kind, variety, heightM }: StreetTree): [cell: number,
   return [cell, frameM * scale]
 }
 
+/** Los dibujos se hicieron a pleno sol: esto es lo que les quita la luz de ahora, y cuánto apaga la noche los colores. */
+export function treeTint(light: LandscapeLight | null): [red: number, green: number, blue: number, grey: number] {
+  if (!light) return [1, 1, 1, 0]
+  const NOON: Rgb = [.99, .987, .943]
+  const [red, green, blue] = NOON.map((noon, part) => Math.min(1.04, (light.skyLight[part] * .75 + light.groundLight[part] * .25 + light.sunColour[part] * .7) / noon))
+  const night = Math.min(1, light.litWindows / NIGHT_WINDOWS)
+  const dark = 1 - .2 * night
+  return [red * dark, green * dark, blue * dark, .35 * night]
+}
+
 export class TreeLayer implements CustomLayerInterface {
   readonly type = 'custom' as const
   readonly renderingMode = '3d' as const
   readonly id: string
   private map: MapLibreMap | null = null
   private program: WebGLProgram | null = null
-  private uniforms: Record<'matrix' | 'view' | 'part' | 'opacity' | 'sheet', WebGLUniformLocation | null> | null = null
+  private uniforms: Record<'matrix' | 'view' | 'part' | 'opacity' | 'sheet' | 'tint', WebGLUniformLocation | null> | null = null
   private vertices: WebGLVertexArrayObject | null = null
   private buffer: WebGLBuffer | null = null
   private texture: WebGLTexture | null = null
@@ -154,8 +167,11 @@ export class TreeLayer implements CustomLayerInterface {
   private groundZoom = 0
   private seenFrom = { x: 0, y: 0 }
 
-  constructor(id: string) {
+  private readonly light: (map: MapLibreMap) => LandscapeLight | null
+
+  constructor(id: string, light: (map: MapLibreMap) => LandscapeLight | null = () => null) {
     this.id = id
+    this.light = light
   }
 
   set(trees: readonly StreetTree[], lamps: readonly StreetLamp[]): void {
@@ -194,7 +210,7 @@ export class TreeLayer implements CustomLayerInterface {
       return
     }
     const at = (name: string) => gl.getUniformLocation(this.program!, `u_${name}`)
-    this.uniforms = { matrix: at('matrix'), view: at('view'), part: at('part'), opacity: at('opacity'), sheet: at('sheet') }
+    this.uniforms = { matrix: at('matrix'), view: at('view'), part: at('part'), opacity: at('opacity'), sheet: at('sheet'), tint: at('tint') }
     this.buffer = gl.createBuffer()
     this.vertices = gl.createVertexArray()
     gl.bindVertexArray(this.vertices)
@@ -261,6 +277,7 @@ export class TreeLayer implements CustomLayerInterface {
     gl.uniform4f(uniforms.view, Math.cos(bearing), -Math.sin(bearing), Math.sin(bearing), Math.cos(bearing))
     gl.uniform1f(uniforms.opacity, opacity)
     gl.uniform1i(uniforms.sheet, 0)
+    gl.uniform4f(uniforms.tint, ...treeTint(this.light(map)))
     gl.bindVertexArray(this.vertices)
     for (const part of [0, 1, 2]) {
       gl.uniform1f(uniforms.part, part)

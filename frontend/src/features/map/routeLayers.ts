@@ -2,6 +2,7 @@ import type { ExpressionSpecification, FilterSpecification, GeoJSONSource, Map a
 import { drivePath } from './drivePath'
 import { installManeuverPreview, scaleManeuverPreview } from './Maneuvers3D'
 import { laneMeasures, laneWidth, realWidth, scaleStreets } from './scale'
+import { dressStreets } from './streetColours'
 import type { Coordinate, DriveRoute } from './types'
 import { pointAtDistance } from './useDemoDrive'
 
@@ -106,10 +107,7 @@ export function installRouteLayers(map: MapLibreMap): void {
   // Los comercios estorban al conducir: solo salen si se acerca mucho el mapa.
   if (map.getLayer('poi_r20')) map.setLayerZoomRange('poi_r20', 19.3, 24)
   if (map.getLayer('poi_r7')) map.setLayerZoomRange('poi_r7', 18.7, 24)
-  // Aceras y bordillos más marcados: las calles blancas se perdían sobre el suelo claro.
-  for (const id of ['road_minor_casing', 'road_service_track_casing', 'bridge_street_casing', 'bridge_service_track_casing']) {
-    if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', '#aaa49c')
-  }
+  dressStreets(map)
   if (map.getLayer('highway-shield-non-us')) map.setLayoutProperty('highway-shield-non-us', 'symbol-spacing', 650)
 }
 

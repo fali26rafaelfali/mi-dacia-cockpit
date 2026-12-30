@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { showFromInside } from './landscape'
 import { scaleRoute } from './routeLayers'
+import { dressStreets } from './streetColours'
 import type { Coordinate, DriveRoute } from './types'
 import { moveCoordinate } from './vehicleMotion'
 
@@ -127,26 +128,17 @@ export function steeringFor(degreesPerMetre: number): number {
   return Math.max(-MAX_STEER_DEG, Math.min(MAX_STEER_DEG, wheels * STEERING_RATIO))
 }
 
-const ASPHALT = '#63676c'
-const KERB = '#a39d92'
-const usual = new WeakMap<MapLibreMap, { maxPitch: number; maxZoom: number; fovDeg: number; restore: (() => void)[] }>()
+const usual = new WeakMap<MapLibreMap, { maxPitch: number; fovDeg: number; restore: (() => void)[] }>()
 
-/** Desde dentro la calle es de asfalto y sobran los rótulos, que saldrían flotando por delante de los ojos. */
-function dressStreets(map: MapLibreMap): (() => void)[] {
+/** Desde dentro sobran los rótulos, que saldrían flotando por delante de los ojos. */
+function hideNames(map: MapLibreMap): (() => void)[] {
   const restore: (() => void)[] = []
-  const paint = (id: string, color: string) => {
-    const before = map.getPaintProperty(id, 'line-color')
-    map.setPaintProperty(id, 'line-color', color)
-    restore.push(() => map.setPaintProperty(id, 'line-color', before))
-  }
   for (const layer of map.getStyle().layers) {
     const from = 'source-layer' in layer ? layer['source-layer'] : undefined
     if (!from) continue
     if (layer.type === 'symbol' && layer.layout?.visibility !== 'none') {
       map.setLayoutProperty(layer.id, 'visibility', 'none')
       restore.push(() => map.setLayoutProperty(layer.id, 'visibility', 'visible'))
-    } else if (layer.type === 'line' && from === 'transportation' && !/rail|path|pedestrian/.test(layer.id)) {
-      paint(layer.id, layer.id === 'lane-centre' ? '#ffffff' : layer.id.endsWith('_casing') ? KERB : ASPHALT)
     }
   }
   return restore
@@ -154,10 +146,10 @@ function dressStreets(map: MapLibreMap): (() => void)[] {
 
 export function enterSeat(map: MapLibreMap, route: DriveRoute): void {
   if (usual.has(map)) return
-  usual.set(map, { maxPitch: map.getMaxPitch(), maxZoom: map.getMaxZoom(), fovDeg: map.getVerticalFieldOfView(), restore: dressStreets(map) })
+  usual.set(map, { maxPitch: map.getMaxPitch(), fovDeg: map.getVerticalFieldOfView(), restore: hideNames(map) })
+  dressStreets(map, { inside: true })
   map.setCenterClampedToGround(false)
   map.setMaxPitch(110)
-  map.setMaxZoom(24)
   map.dragPan.disable()
   scaleRoute(map, route, true)
   showFromInside(map, true)
@@ -168,9 +160,9 @@ export function leaveSeat(map: MapLibreMap, route: DriveRoute): void {
   if (!before) return
   usual.delete(map)
   before.restore.forEach((undo) => undo())
+  dressStreets(map, { inside: false })
   map.setVerticalFieldOfView(before.fovDeg)
   map.setMaxPitch(before.maxPitch)
-  map.setMaxZoom(before.maxZoom)
   map.setCenterClampedToGround(true)
   map.dragPan.enable()
   scaleRoute(map, route, false)

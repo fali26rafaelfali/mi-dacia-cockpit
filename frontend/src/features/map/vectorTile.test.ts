@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { doubleArea, readTilePolygons } from './vectorTile'
+import { doubleArea, readTileLines, readTilePolygons } from './vectorTile'
 
 const varint = (value: number): number[] => value < 128 ? [value] : [value % 128 + 128, ...varint(Math.floor(value / 128))]
 const signed = (value: number) => varint(value < 0 ? -value * 2 - 1 : value * 2)
@@ -53,4 +53,10 @@ test('una tesela a medio descargar da error en vez de quedarse colgada', () => {
   const tile = layer('building', [polygon])
   expect(() => readTilePolygons(new Uint8Array(tile.slice(0, -20)), ['building'])).toThrow('Tesela cortada')
   expect(readTilePolygons(new Uint8Array(), ['building'])).toEqual({})
+})
+
+test('lee las líneas, también las que van a trozos, y deja los polígonos', () => {
+  const twoParts = [...number(1, 77), ...part(2, [1, 1]), ...number(3, 2), ...part(4, [9, 0, 0, 10, 20, 0, 9, 10, 10, 10, 0, 6])]
+  const found = readTileLines(new Uint8Array(layer('transportation', [polygon, twoParts])), ['transportation'])
+  expect(found.transportation.features).toEqual([{ id: 77, properties: { colour: '#ffeedd' }, lines: [[0, 0, 10, 0], [15, 5, 15, 8]] }])
 })

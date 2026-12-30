@@ -1,5 +1,5 @@
 /**
- * Lector mínimo de teselas vectoriales: solo los polígonos de las capas que se piden. MapLibre ya las lee,
+ * Lector mínimo de teselas vectoriales: solo los polígonos o las líneas de las capas que se piden. MapLibre ya las lee,
  * pero en su propio proceso y sin dar acceso a las huellas de los edificios.
  */
 
@@ -7,11 +7,23 @@
 export type Ring = number[]
 
 export interface TilePolygon {
+  /** Número del objeto en OSM: es el mismo en todas las teselas por las que pasa. */
+  id?: number
   properties: Record<string, string | number | boolean>
   /** Cada uno con su contorno exterior primero y los patios después. */
   polygons: Ring[][]
 }
 
+export interface TileLine {
+  id?: number
+  properties: TilePolygon['properties']
+  /** Sin cerrar: x0, y0, x1, y1… */
+  lines: number[][]
+}
+
+interface Layer<T> { extent: number; features: T[] }
+
+const LINE = 2
 const POLYGON = 3
 
 class Reader {
@@ -133,9 +145,34 @@ function readPolygons(reader: Reader): Ring[][] {
   return polygons
 }
 
+function readLines(reader: Reader): number[][] {
+  const lines: number[][] = []
+  let x = 0
+  let y = 0
+  while (reader.at < reader.end) {
+    const command = reader.varint()
+    if (command % 8 === 7) continue
+    for (let count = Math.floor(command / 8); count > 0; count -= 1) {
+      x += reader.signed()
+      y += reader.signed()
+      if (command % 8 === 1) lines.push([])
+      lines[lines.length - 1]?.push(x, y)
+    }
+  }
+  return lines.filter((line) => line.length >= 4)
+}
+
 /** Polígonos de cada capa pedida, en unidades de `extent` por tesela. */
-export function readTilePolygons(bytes: Uint8Array, names: readonly string[]): Record<string, { extent: number; features: TilePolygon[] }> {
-  const layers: Record<string, { extent: number; features: TilePolygon[] }> = {}
+export const readTilePolygons = (bytes: Uint8Array, names: readonly string[]): Record<string, Layer<TilePolygon>> =>
+  readFeatures(bytes, names, POLYGON, (shape) => ({ polygons: readPolygons(shape) }))
+
+/** Lo mismo con las líneas: calles, arroyos… */
+export const readTileLines = (bytes: Uint8Array, names: readonly string[]): Record<string, Layer<TileLine>> =>
+  readFeatures(bytes, names, LINE, (shape) => ({ lines: readLines(shape) }))
+
+function readFeatures<T>(bytes: Uint8Array, names: readonly string[], wanted: number, read: (shape: Reader) => T) {
+  type Feature = T & Pick<TilePolygon, 'id' | 'properties'>
+  const layers: Record<string, Layer<Feature>> = {}
   const tile = new Reader(bytes)
   tile.fields((field) => {
     if (field !== 3) return false
@@ -155,13 +192,15 @@ export function readTilePolygons(bytes: Uint8Array, names: readonly string[]): R
       return true
     })
     if (!names.includes(name)) return true
-    const features: TilePolygon[] = []
+    const features: Feature[] = []
     for (const feature of found) {
       let kind = 0
+      let id: number | undefined
       let shape: Reader | null = null
       const properties: TilePolygon['properties'] = {}
       feature.fields((part) => {
-        if (part === 2) {
+        if (part === 1) id = feature.varint()
+        else if (part === 2) {
           const tags = feature.part()
           while (tags.at < tags.end) {
             const key = tags.varint()
@@ -172,7 +211,7 @@ export function readTilePolygons(bytes: Uint8Array, names: readonly string[]): R
         else return false
         return true
       })
-      if (kind === POLYGON && shape) features.push({ properties, polygons: readPolygons(shape) })
+      if (kind === wanted && shape) features.push({ ...(id === undefined ? {} : { id }), properties, ...read(shape) })
     }
     layers[name] = { extent, features }
     return true

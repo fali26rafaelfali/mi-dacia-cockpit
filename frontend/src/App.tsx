@@ -41,6 +41,7 @@ import { useSpeedWarning } from './hooks/useSpeedWarning'
 import { useObd } from './hooks/useObd'
 import { useResolvedTheme } from './hooks/useResolvedTheme'
 import { useWakeLock } from './hooks/useWakeLock'
+import { ARROW_ICONS } from './components/arrowIcons'
 import './App.css'
 
 type Dialog = 'route' | 'fuel' | 'food' | 'parking' | 'history' | 'refuels' | 'maintenance' | 'faults' | 'settings' | 'backup' | 'restore' | 'sos'
@@ -68,6 +69,7 @@ function App() {
   const resolvedTheme = useResolvedTheme(theme)
   const [wakeWanted, setWakeWanted] = useState(() => localStorage.getItem('cockpit_wake') !== '0')
   const [hudMode, setHudMode] = useState(false)
+  const [insideCar, setInsideCar] = useState(false)
   const routeRequestRef = useRef<AbortController | null>(null)
   const demoMaxSpeedRef = useRef(0)
   const spokenManeuversRef = useRef(new Map<string, VoiceGuidance['stage']>())
@@ -392,7 +394,7 @@ function App() {
           { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : obd.connected ? 'Conectado' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug' },
         ]} />
       </Header>
-      <section className="cockpit-main">
+      <section className={insideCar ? 'cockpit-main cockpit-main--inside' : 'cockpit-main'}>
         <aside className="cockpit-left-rail">
           <button className="cockpit-route-select-button" type="button" onClick={() => setDialog('route')}><Icon name="route" size={20} /><span>{routeLabels.from} → {routeLabels.to}</span></button>
           {driveMode === 'real' && real.error && <p className="cockpit-gps-error">{real.error}</p>}
@@ -410,8 +412,13 @@ function App() {
           </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} />
+          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)}
+            dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={remainingKm} headingDeg={drive.telemetry.bearingDeg} />
+          {insideCar && <div className="cockpit-seat-actions">
+            <button type="button" className="cockpit-button" onClick={() => setInsideCar(false)}><Icon name="close" size={20} />Salir del coche</button>
+            <button type="button" className="cockpit-icon-button" disabled={!routeReady} aria-label={drive.telemetry.isPlaying ? 'Pausar' : 'Continuar'} onClick={drive.telemetry.isPlaying ? drive.pause : drive.play}><Icon name={drive.telemetry.isPlaying ? 'pause' : 'play'} size={20} /></button>
+          </div>}
         </section>
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />

@@ -5,7 +5,7 @@ import { FALLBACK_ROUTE, LA_LINEA } from './features/demo/constants'
 import { distanceBetween } from './features/map/route'
 import type { Coordinate } from './features/map/types'
 
-vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: () => null }))
+vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ inside, onEnter }: { inside: boolean; onEnter: () => void }) => inside ? <p>Vista desde el asiento</p> : <button type="button" onClick={onEnter}>Entrar en el coche</button> }))
 
 let watchers: Map<number, PositionCallback>
 let osrmCalls: number
@@ -681,6 +681,38 @@ test('escribir no consulta nada: solo busca al pulsar, y no repite la misma bús
   expect(recentLabels()).toEqual(['Ferretería cercana'])
 })
 
+test('al escribir salen al momento lo guardado y las sugerencias, y la dirección de Casa no se manda a medias', async () => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ label: 'Taller Inventado', coordinate: [-5.35, 36.25], at: 1 }] }))
+  const suggested: string[] = []
+  const routes = fetch
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (!String(url).startsWith('https://photon.komoot.io')) return routes(url, options)
+    suggested.push(new URLSearchParams(String(url).split('?')[1]).get('q')!)
+    return new Response(JSON.stringify({ features: [{ properties: { name: 'Talleres Inventados', street: 'Calle Inventada', city: 'Estepona', countrycode: 'ES', country: 'España', osm_key: 'shop', osm_value: 'car', type: 'house' }, geometry: { coordinates: [-5.15, 36.42] } }] }))
+  }))
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  // Otra prueba ha podido dejar el servicio descansando, y su reloj iba por delante.
+  await wait(90_000)
+  const names = () => [...document.querySelectorAll('.cockpit-places--list strong')].map(({ textContent }) => textContent)
+  for (const text of ['ta', 'tal', 'tall']) write('Buscar destino', text)
+  expect(names()).toEqual(['Taller Inventado'])
+  await wait(600)
+  // Una sola consulta, al dejar de teclear.
+  expect(suggested).toEqual(['tall'])
+  expect(names()).toEqual(['Taller Inventado', 'Talleres Inventados'])
+  write('Buscar destino', 'talleres')
+  expect(names()).toEqual(['Talleres Inventados'])
+  await wait(600)
+
+  write('Buscar destino', '')
+  fireEvent.click(screen.getByRole('button', { name: /^Casa.*Poner la dirección/ }))
+  write('Buscar dirección', 'calle inventada')
+  await wait(1_000)
+  expect(suggested).toEqual(['tall'])
+})
+
 test('se guardan Casa y Trabajo, se recuerdan al volver y se pueden borrar', async () => {
   answerSearch([inventedPlace('Portal inventado', -5.15, 36.42)])
   const first = render(<App />)
@@ -767,4 +799,14 @@ test('si no hay carretera hasta el destino lo dice, y no toca la ruta que había
   expect(screen.getByRole('alert').textContent).toMatch(/No hay carretera hasta Isla inventada: la ruta se quedaría a 22,7 km.*elige el puerto/)
   expect(screen.getAllByText('La Línea → San Roque').length).toBeGreaterThan(0)
   expect(savedPlaces()?.recent ?? []).toEqual([])
+})
+
+test('se entra en el coche desde el mapa y se sale con un toque, sin perder las indicaciones', () => {
+  render(<App />)
+  fireEvent.click(screen.getByRole('button', { name: 'Entrar en el coche' }))
+  expect(screen.getByText('Vista desde el asiento')).toBeTruthy()
+  expect(document.querySelector('.cockpit-main--inside .cockpit-turn')).not.toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Salir del coche' }))
+  expect(screen.getByRole('button', { name: 'Entrar en el coche' })).toBeTruthy()
+  expect(document.querySelector('.cockpit-main--inside')).toBeNull()
 })

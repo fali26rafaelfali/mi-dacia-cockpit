@@ -1,6 +1,7 @@
 import { SPEED_WARNING_RANGE } from '../core/storage'
 import { FUEL_TYPES, type CockpitSettings } from '../core/types'
 import { FUELS } from '../features/fuel/fuelPrices'
+import type { RecordedVoice } from '../features/voice/recordedVoice'
 import { DialogFrame } from './DialogFrame'
 import { Switch } from './Fields'
 import { Icon } from './Icon'
@@ -8,10 +9,12 @@ import { Icon } from './Icon'
 const DEFAULT_WARNING_KPH = 120
 const STEP_KPH = 5
 
-export function SettingsDialog({ settings, onChange, voiceSupported, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
+export function SettingsDialog({ settings, onChange, voiceSupported, recordedVoice, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
   settings: CockpitSettings
   onChange: (patch: Partial<CockpitSettings>) => void
   voiceSupported: boolean
+  /** Null si no hay voz grabada: entonces solo puede hablar la de la tablet. */
+  recordedVoice: RecordedVoice | null
   onTestVoice: () => void
   wakeWanted: boolean
   wakeLabel: string
@@ -23,6 +26,10 @@ export function SettingsDialog({ settings, onChange, voiceSupported, onTestVoice
   return (
     <DialogFrame title="Ajustes" eyebrow="Se guardan en esta tablet" icon="sliders" closeLabel="Cerrar" onClose={onClose}>
       <Switch label="Voz" detail={voiceSupported ? 'Giros, localidades y aviso de velocidad' : 'Este navegador no tiene voz'} checked={voiceEnabled} onChange={(checked) => onChange({ voiceEnabled: checked })} />
+      {voiceEnabled && recordedVoice && <>
+        <Switch label="Voz natural" detail={settings.recordedVoice ? 'Grabada: no dice los nombres de las calles' : 'Habla la de la tablet, que sí dice las calles'} checked={settings.recordedVoice} onChange={(checked) => onChange({ recordedVoice: checked })} />
+        {settings.recordedVoice && recordedVoice.credit && <p className="cockpit-dialog__note">{recordedVoice.credit}</p>}
+      </>}
       {voiceEnabled && voiceSupported && <button type="button" className="cockpit-button cockpit-button--secondary" onClick={onTestVoice}><Icon name="volume" size={20} />Probar la voz</button>}
       <Switch label="Aviso de velocidad" detail="Avisa al pasar la velocidad que tú elijas" checked={speedWarningKph !== null} onChange={(checked) => onChange({ speedWarningKph: checked ? DEFAULT_WARNING_KPH : null })} />
       {speedWarningKph !== null && <>

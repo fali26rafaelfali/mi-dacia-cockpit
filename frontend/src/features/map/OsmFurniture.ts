@@ -1,6 +1,8 @@
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import { readSaved, saveBatch } from './osmStore'
 import { roadsideQuery, tileBoxes, tilesAlong } from './osmTiles'
 import { planRoadside, type OsmElement } from './roadside'
+import { overpassEndpoints } from './routePlaces'
 import { metresToPixels } from './scale'
 import { PLATE_PX, addSignImages } from './signIcons'
 import { TreeLayer } from './treeLayer'
@@ -32,6 +34,8 @@ const BEHIND_M = 600
 const RENEW_BEFORE_END_M = 3_000
 const CHECK_EVERY_MS = 4_000
 const RETRY_AFTER_MS = 30_000
+/** Algo más de lo que el propio servidor se da para contestar. */
+const ANSWER_WITHIN_MS = 28_000
 const KEPT_BATCHES = 4
 
 /** Ancho de la placa: las de la ruta, ensanchadas como las calles y el coche; las demás, bastante menores. */
@@ -142,18 +146,40 @@ function show(map: MapLibreMap, { trees, batches, peaks }: Furniture, route: Dri
   return features.length + roadside.trees.length + roadside.lamps.length
 }
 
+async function ask(endpoint: string, query: string, signal: AbortSignal): Promise<{ elements: OsmElement[]; complete: boolean }> {
+  const controller = new AbortController()
+  const abort = () => controller.abort()
+  if (signal.aborted) abort()
+  signal.addEventListener('abort', abort, { once: true })
+  const timer = setTimeout(abort, ANSWER_WITHIN_MS)
+  try {
+    const response = await fetch(endpoint, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+      body: `data=${encodeURIComponent(query)}`,
+      signal: controller.signal,
+    })
+    if (!response.ok) throw new Error(`Overpass respondió ${response.status}`)
+    const { elements, remark } = await response.json() as OverpassResponse
+    if (remark && !elements?.length) throw new Error('Overpass no terminó la consulta')
+    return { elements: elements ?? [], complete: !remark }
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', abort)
+  }
+}
+
 async function download(query: string, signal: AbortSignal): Promise<{ elements: OsmElement[]; complete: boolean }> {
-  const hosted = window.location.hostname.endsWith('.github.io')
-  const response = await fetch(hosted ? 'https://overpass-api.de/api/interpreter' : '/osm-overpass', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
-    body: `data=${encodeURIComponent(query)}`,
-    signal,
-  })
-  if (!response.ok) throw new Error(`Overpass respondió ${response.status}`)
-  const { elements, remark } = await response.json() as OverpassResponse
-  if (remark && !elements?.length) throw new Error('Overpass no terminó la consulta')
-  return { elements: elements ?? [], complete: !remark }
+  let lastError: unknown
+  for (const endpoint of overpassEndpoints()) {
+    try {
+      return await ask(endpoint, query, signal)
+    } catch (error) {
+      if (signal.aborted) throw error
+      lastError = error
+    }
+  }
+  throw lastError
 }
 
 /**
@@ -168,16 +194,37 @@ export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, 
   let shown = [0, 0]
   const loadFrom = async (startM: number): Promise<number> => {
     const [fromM, toM] = [startM - BEHIND_M, startM + SECTION_M]
-    const known = new Set(state.batches.flatMap(({ tiles }) => [...tiles]))
-    const missing = new Set([...tilesAlong(route, fromM, toM)].filter((tile) => !known.has(tile)))
-    if (missing.size) {
-      // Mientras llega lo que falta, lo que ya había se recoloca para esta ruta.
-      if (state.batches.length) show(map, state, route, fromM, toM)
-      const { elements, complete } = await download(roadsideQuery(tileBoxes(missing), state.peaks.length ? undefined : routeBounds(route, .08).map((value) => value.toFixed(3)).join(',')), signal)
-      if (signal.aborted) return 0
+    const wanted = tilesAlong(route, fromM, toM)
+    const without = (tiles: ReadonlySet<string>, batches: readonly Batch[]) => {
+      const known = new Set(batches.flatMap((batch) => [...batch.tiles]))
+      return new Set([...tiles].filter((tile) => !known.has(tile)))
+    }
+    const keep = (tiles: ReadonlySet<string>, elements: OsmElement[]) => {
       const peaks = elements.filter(({ tags }) => tags?.natural === 'peak')
       if (peaks.length) state.peaks = peaks
-      state.batches = [...state.batches, { tiles: complete ? missing : new Set<string>(), elements: elements.filter(({ tags }) => tags?.natural !== 'peak') }].slice(-KEPT_BATCHES)
+      state.batches.push({ tiles, elements: elements.filter(({ tags }) => tags?.natural !== 'peak') })
+    }
+    const notLoaded = without(wanted, state.batches)
+    if (notLoaded.size) {
+      const saved = await readSaved(notLoaded)
+      if (signal.aborted) return 0
+      for (const { tiles, elements } of saved) keep(tiles, elements)
+      // Mientras llega lo que falta, lo que ya había se recoloca para esta ruta.
+      if (state.batches.length) show(map, state, route, fromM, toM)
+      // Lo guardado hace mucho se vuelve a pedir, pero mientras tanto ya se ve.
+      const missing = without(notLoaded, saved.filter(({ fresh }) => fresh))
+      if (missing.size) {
+        try {
+          const { elements, complete } = await download(roadsideQuery(tileBoxes(missing), state.peaks.length ? undefined : routeBounds(route, .08).map((value) => value.toFixed(3)).join(',')), signal)
+          if (signal.aborted) return 0
+          keep(complete ? missing : new Set<string>(), elements)
+          if (complete) void saveBatch(missing, elements)
+        } catch (error) {
+          if (signal.aborted || without(missing, saved).size) throw error
+        }
+      }
+      // En memoria, solo lo de este tramo y lo último que se ha visto.
+      state.batches = state.batches.filter(({ tiles }, index, all) => index >= all.length - KEPT_BATCHES || [...tiles].some((tile) => wanted.has(tile)))
     }
     const count = show(map, state, route, fromM, toM)
     shown = [fromM, toM]

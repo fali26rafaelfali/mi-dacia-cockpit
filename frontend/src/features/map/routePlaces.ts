@@ -21,7 +21,8 @@ interface OsmElement {
   tags?: Record<string, string>
 }
 
-const overpassEndpoints = () => window.location.hostname.endsWith('.github.io')
+/** Servidores públicos de OSM: si el primero está saturado se prueba con el segundo. */
+export const overpassEndpoints = () => window.location.hostname.endsWith('.github.io')
   ? [
       'https://overpass-api.de/api/interpreter',
       'https://overpass.private.coffee/api/interpreter',

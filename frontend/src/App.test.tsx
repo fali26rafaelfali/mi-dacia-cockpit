@@ -112,6 +112,32 @@ test('reintenta el recálculo hasta que vuelve la red', async () => {
   expect(screen.getAllByText(/Ubicación actual →/).length).toBeGreaterThan(0)
 })
 
+test('al recalcular dice hacia dónde va el coche', async () => {
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  osrmUrls = []
+  await driveOffRoute(0, 20)
+  expect(osrmUrls.length).toBeGreaterThan(0)
+  // Va hacia el este.
+  for (const url of osrmUrls) expect(url).toContain('&bearings=90,60;')
+})
+
+test('si se da la vuelta por la misma calle recalcula solo hasta el mismo destino', async () => {
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  const [from, to] = [FALLBACK_ROUTE[0], [-5.3843, 36.2105]]
+  const at = (share: number) => [from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share] as const
+  // La ruta de prueba es la recta entre los dos, de unos 5,6 km: 17 m por segundo.
+  for (let step = 0; step < 20; step += 1) { await sendFix(...at(.1 + step * .003)); await wait(1_000) }
+  osrmUrls = []
+  for (let step = 0; step < 16; step += 1) { await sendFix(...at(.157 - step * .003)); await wait(1_000) }
+  expect(osrmUrls).toHaveLength(1)
+  expect(osrmUrls[0]).toContain(';-5.3843,36.2105?')
+  expect(osrmUrls[0]).toMatch(/&bearings=14\d,60;/)
+})
+
 test('sin OBD el cuentavueltas no enseña un cero inventado', async () => {
   render(<App />)
   await wait(100)

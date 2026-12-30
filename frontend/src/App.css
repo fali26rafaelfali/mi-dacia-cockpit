@@ -172,7 +172,6 @@
 .cockpit-map-wrap:after{content:"";position:absolute;inset:0;pointer-events:none;background:#0b0e122e}
 .cockpit-shell[data-theme=light] .cockpit-map-wrap:after{background:none}
 .cockpit-shell .cockpit-map-wrap--night:after{background:linear-gradient(180deg,#02071344 20%,#030912a0 100%)}
-.cockpit-shell .cockpit-map-wrap--global:after{background:radial-gradient(circle at 50% 38%,transparent 38%,#03101b52 75%,#02070d99 100%)}
 .cockpit-map-wrap:before{content:"";position:absolute;z-index:1;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease}
 .cockpit-map-wrap--fog:before{opacity:.38;background:linear-gradient(180deg,#d4d7d6aa 0,transparent 64%)}
 
@@ -206,11 +205,6 @@
 .cockpit-map-place__street strong,.cockpit-map-place__street small{overflow:hidden;text-overflow:ellipsis}
 .cockpit-map-place__street strong{font-size:14px}
 .cockpit-map-place__street small{color:var(--muted);font-size:12px;font-weight:500}
-
-.cockpit-global-panel{position:absolute;z-index:3;bottom:calc(var(--eta) + 76px);left:10px;display:flex;flex-wrap:wrap;gap:7px 8px;max-width:min(340px,calc(100% - 92px));padding:14px;border:1px solid var(--line);border-radius:16px;background:var(--glass);box-shadow:var(--shadow)}
-.cockpit-global-panel>strong{display:flex;flex-basis:100%;align-items:center;gap:8px;font-size:14px}
-.cockpit-global-panel p{flex-basis:100%;margin:0;font-size:13px;line-height:1.35}
-.cockpit-global-panel small{display:flex;flex-basis:100%;align-items:center;gap:5px;color:var(--muted);font-size:12px}
 
 /* Guiado: el giro arriba y la llegada abajo, siempre a la vista. */
 .cockpit-turn{position:absolute;z-index:3;top:10px;right:82px;left:10px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:0 14px;padding:11px 14px 11px 11px;border:1px solid var(--line);border-radius:18px;background:var(--glass);box-shadow:var(--shadow)}

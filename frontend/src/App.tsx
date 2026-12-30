@@ -83,6 +83,7 @@ function App() {
   const lastRerouteRef = useRef(0)
   const lastRerouteCoordinateRef = useRef<Coordinate | null>(null)
   const latestGpsCoordinateRef = useRef(real.gpsCoordinate)
+  const latestCourseRef = useRef(real.courseDeg)
   const [clock, setClock] = useState(() => new Date())
   const { voiceEnabled } = settings
   const { speak: say, stopSpeaking, synthesisSupported, recordedVoice } = useSpeech('es-ES', settings.recordedVoice)
@@ -161,7 +162,8 @@ function App() {
 
   useEffect(() => {
     latestGpsCoordinateRef.current = real.gpsCoordinate
-  }, [real.gpsCoordinate])
+    latestCourseRef.current = real.courseDeg
+  }, [real.gpsCoordinate, real.courseDeg])
 
   useEffect(() => {
     if (!drive.telemetry.isPlaying || !onRoute || !navigation.maneuver) return
@@ -214,7 +216,7 @@ function App() {
       routeRequestRef.current = request
       setRerouting(true)
       setRouteReady(false)
-      void fetchDemoRoute(gpsCoordinate, destination.coordinate, request.signal)
+      void fetchDemoRoute(gpsCoordinate, destination.coordinate, request.signal, latestCourseRef.current)
         .then((nextRoute) => {
           if (request.signal.aborted) return
           lastRerouteCoordinateRef.current = gpsCoordinate

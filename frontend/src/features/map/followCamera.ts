@@ -33,7 +33,7 @@ export function autoZoom(speedKph: number, maneuverM: number): number {
 /** Continua, sin escalones: acercar o alejar el mapa no puede dar tirones de inclinación. De lejos, plano. */
 export const pitchForZoom = (zoom: number) => interpolate([[8, 0], [11, 25], [14, 45], [16.5, 56], [18, 58]], zoom)
 /** En Paisaje se ve el horizonte, pero al alejarse también acaba plano. */
-export const landscapePitch = (zoom: number) => interpolate([[8, 0], [11, 30], [14, 72]], zoom)
+export const landscapePitch = (zoom: number) => interpolate([[8, 0], [11, 30], [14, LANDSCAPE_PITCH_DEG]], zoom)
 
 /** De lejos ya no manda la calle: el mapa se pone derecho, con el norte arriba. Con margen, para que no dude. */
 export const northUp = (zoom: number, was: boolean) => zoom < (was ? 13.2 : 12.6)
@@ -96,9 +96,10 @@ export function blendCamera(from: CameraPose, to: CameraPose, progress: number):
 export const CAR_FRAMES = 72
 /** Inclinación con la que se hicieron esas vistas: la que lleva el mapa circulando por ciudad. */
 export const CAR_PITCH_DEG = 58
+export const LANDSCAPE_PITCH_DEG = 72
 /** Más allá, las vistas no enseñan lo que habría que ver y el coche saldría estirado. */
-const MIN_CAR_PITCH_DEG = 35
-const MAX_CAR_PITCH_DEG = 66
+const LESS_PITCH_DEG = 23
+const MORE_PITCH_DEG = 8
 
 /** Hacia dónde se ve en la pantalla algo que apunta a `facingDeg` sobre el suelo inclinado. */
 const directionOnScreen = (facingDeg: number, pitchDeg: number) => degrees(Math.atan2(Math.sin(radians(facingDeg)), Math.cos(radians(facingDeg)) * Math.cos(radians(pitchDeg))))
@@ -120,15 +121,15 @@ export interface CarOnScreen {
   mixing: number
 }
 
-/** Qué cara del coche se ve: las dos vistas vecinas y cuánto hay de cada una. */
-export function carOnScreen(relativeDeg: number, mapPitchDeg: number): CarOnScreen {
+/** Qué cara del coche se ve: las dos vistas vecinas y cuánto hay de cada una. `viewsPitchDeg` es con la que se hicieron. */
+export function carOnScreen(relativeDeg: number, mapPitchDeg: number, viewsPitchDeg = CAR_PITCH_DEG): CarOnScreen {
   const step = 360 / CAR_FRAMES
   // Las millonésimas evitan que en recta, a 0° clavados, el redondeo elija la vista anterior.
   const first = Math.floor(relativeDeg / step + 1e-6)
   const turnDeg = relativeDeg - first * step
   const frame = (index: number) => (index % CAR_FRAMES + CAR_FRAMES) % CAR_FRAMES
   const directionDeg = directionOnScreen(relativeDeg, mapPitchDeg)
-  const pitchDeg = clamp(mapPitchDeg, MIN_CAR_PITCH_DEG, MAX_CAR_PITCH_DEG)
+  const pitchDeg = clamp(mapPitchDeg, viewsPitchDeg - LESS_PITCH_DEG, viewsPitchDeg + MORE_PITCH_DEG)
   return {
     directionDeg, pitchDeg,
     leanDeg: angleBetween(directionOnScreen(relativeDeg, pitchDeg), directionDeg),

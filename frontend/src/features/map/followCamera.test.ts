@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { autoZoom, blendCamera, CAR_FRAMES, carOnScreen, COVERED, farCenter, farthestView, pitchForZoom, type CameraPose } from './followCamera'
+import { autoZoom, blendCamera, CAR_FRAMES, carOnScreen, COVERED, farCenter, farthestView, LANDSCAPE_PITCH_DEG, pitchForZoom, type CameraPose } from './followCamera'
 import { angleBetween } from './vehicleMotion'
 
 test('a más velocidad se ve más lejos y al llegar a un giro se acerca', () => {
@@ -75,6 +75,8 @@ test('con el mapa muy tumbado el coche no se estira: se queda en una inclinació
   expect(carOnScreen(20, 72).pitchDeg).toBeLessThan(70)
   expect(carOnScreen(20, 72).leanDeg).toBeGreaterThan(3)
   expect(carOnScreen(0, 72).leanDeg).toBe(0)
+  // Con las vistas de Paisaje sale con la inclinación justa.
+  expect(carOnScreen(20, 72, LANDSCAPE_PITCH_DEG)).toMatchObject({ pitchDeg: 72, leanDeg: 0 })
 })
 
 test('de lejos cabe España entera y centrada en lo que dejan libre los botones, y el coche nunca se sale', () => {

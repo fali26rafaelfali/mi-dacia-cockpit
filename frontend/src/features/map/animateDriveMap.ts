@@ -216,6 +216,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
 
   const present = () => {
     if (memory.seat) return
+    const eyePx = map.getContainer().clientHeight / 2 / Math.tan(map.getVerticalFieldOfView() * Math.PI / 360)
     const mapZoom = map.getZoom()
     // Histéresis para que pin/coche no parpadeen cerca del umbral.
     closeView = closeView ? mapZoom >= 15.4 : mapZoom >= 15.5
@@ -225,8 +226,10 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     const { directionDeg } = carOnScreen(relative, map.getPitch())
     const scale = lane.carWidthPx(mapZoom) / CAR_BODY_PX
     car.style.transform = `translateY(50%) scale(${scale})`
-    if (closeView) carCanvas.draw(relative, map.getPitch(), CAR_FRAME_PX * scale * (window.devicePixelRatio || 1))
-    ground.style.transform = `scaleY(${Math.cos(map.getPitch() * Math.PI / 180)}) rotate(${relative}deg)`
+    const density = window.devicePixelRatio || 1
+    if (closeView) carCanvas.draw(relative, map.getPitch(), CAR_FRAME_PX * scale * density, eyePx * density)
+    // La sombra y los faros van tumbados en el suelo, con la misma perspectiva que la calle.
+    ground.style.transform = `perspective(${eyePx / scale}px) rotateX(${map.getPitch()}deg) rotate(${relative}deg)`
     pinCar.style.transform = `rotate(${directionDeg}deg)`
   }
 

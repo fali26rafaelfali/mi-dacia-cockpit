@@ -1,18 +1,28 @@
-import { CAR_FRAMES, CAR_PITCH_DEG, carOnScreen, type CarView } from './followCamera'
+import { CAR_FRAMES, CAR_PITCH_DEG, carOnScreen, LANDSCAPE_PITCH_DEG, type CarView } from './followCamera'
 
 /** Lado en App.css del recuadro del coche, que abarca 4,7 m, y ancho de la carrocería dentro de él. */
 export const CAR_FRAME_PX = 160
 const FRAME_M = 4.7
 export const CAR_BODY_PX = CAR_FRAME_PX * 1.85 / FRAME_M
 
+/**
+ * El mapa normal y Paisaje tienen cada uno sus vistas, hechas con su inclinación. Con un solo juego, en Paisaje
+ * había que deformarlas tanto que los retrovisores salían retorcidos y separados de la puerta.
+ */
+const VIEW_SETS = [{ pitchDeg: CAR_PITCH_DEG, suffix: '' }, { pitchDeg: LANDSCAPE_PITCH_DEG, suffix: '-paisaje' }]
+const LANDSCAPE_FROM_DEG = (CAR_PITCH_DEG + LANDSCAPE_PITCH_DEG) / 2
+
+interface Sheet { unit: number; file: string }
 /** Todas las vistas, cada 5°. */
-const ALL = { unit: 0, file: 'dacia-stepway-3d.webp', columns: 9, rows: 8, tilePx: 320 }
+const ALL = { unit: 0, file: 'dacia-stepway-3d', columns: 9, rows: 8, tilePx: 320 }
 /** Las de ir recto o girando hasta 25° a cada lado, al doble de resolución, para cuando se acerca el mapa. */
-const NEAR = { unit: 1, file: 'dacia-stepway-near.webp', columns: 4, rows: 3, tilePx: 640 }
+const NEAR = { unit: 1, file: 'dacia-stepway-near', columns: 4, rows: 3, tilePx: 640 }
 const NEAR_REACH = 5
 /** A qué altura está cada punto de cada vista: el blanco son 1,8 m. */
-const HEIGHTS = { unit: 2, file: 'dacia-stepway-height.webp', columns: 9, rows: 8 }
+const HEIGHTS = { unit: 2, file: 'dacia-stepway-height', columns: 9, rows: 8 }
 const HEIGHT_TOP_M = 1.8
+/** Para subir una imagen a la gráfica sin tocar las que se están usando. */
+const LOADING_UNIT = 3
 /** Más grande no se ve mejor: las vistas nítidas no dan para más. */
 const MAX_SIDE_PX = 1024
 /** El lienzo crece a saltos: al acercar el mapa no hay que rehacerlo en cada imagen. */
@@ -25,12 +35,16 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ?
 /**
  * Para cada punto de la pantalla busca dónde está en las dos vistas vecinas y las mezcla. Sabiendo la altura
  * de cada punto, las dos se deforman hasta coincidir: solo girarlas las dejaba descuadradas y a mitad del
- * cambio el coche se emborronaba. En una curva eso era un parpadeo.
+ * cambio el coche se emborronaba. En una curva eso era un parpadeo. La altura se busca desde arriba: en un borde
+ * manda lo que está más cerca del ojo, y empezando a media altura el techo salía mordido.
+ *
+ * Las vistas están hechas sin perspectiva. Aquí se les pone la del mapa, con `eye` metros del ojo al coche: de
+ * cerca la calle se estrecha hacia el fondo, y sin ella el morro se veía más ancho que la parte de atrás.
  */
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D all, near, heights;
-uniform float side, bottom, mixing;
+uniform float side, bottom, mixing, eye;
 uniform vec2 drawn, shown, lean, lods;
 uniform vec2 turns[2], heightTiles[2];
 uniform vec3 tiles[2];
@@ -38,10 +52,11 @@ out vec4 color;
 
 vec4 look(vec2 point, vec2 turn, vec2 heightTile, vec3 tile) {
   vec2 at = vec2(.5);
-  float height = .8;
-  for (int round = 0; round < 6; round++) {
-    float ground = (point.y - height * shown.y) / shown.x;
-    vec2 seen = vec2(point.x * turn.x - ground * turn.y, (point.x * turn.y + ground * turn.x) * drawn.x + height * drawn.y);
+  float height = ${HEIGHT_TOP_M};
+  for (int round = 0; round < 7; round++) {
+    float ground = (point.y * (1. - height * shown.x / eye) - height * shown.y) / (shown.x - point.y * shown.y / eye);
+    float across = point.x * (1. + (ground * shown.y - height * shown.x) / eye);
+    vec2 seen = vec2(across * turn.x - ground * turn.y, (across * turn.y + ground * turn.x) * drawn.x + height * drawn.y);
     at = clamp(vec2(.5 + seen.x / ${FRAME_M}, .5 - seen.y / ${FRAME_M}), .008, .992);
     height = mix(height, texture(heights, (heightTile + at) / vec2(${HEIGHTS.columns}, ${HEIGHTS.rows})).r * ${HEIGHT_TOP_M}, .75);
   }
@@ -98,35 +113,47 @@ export interface CarCanvas {
   readonly ready: boolean
   /** Avisa de que ha cambiado `ready` o de que han llegado las vistas nítidas. */
   onChange: (() => void) | null
-  /** `sidePx` es el lado del recuadro en píxeles reales de la pantalla. */
-  draw(relativeDeg: number, mapPitchDeg: number, sidePx: number): void
+  /** En píxeles reales de la pantalla: `sidePx` es el lado del recuadro y `eyePx`, lo que hay de la cámara al coche. */
+  draw(relativeDeg: number, mapPitchDeg: number, sidePx: number, eyePx: number): void
   remove(): void
 }
 
 /** Dibuja el coche en su propio lienzo, desde cualquier lado y con la inclinación del mapa. */
 export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
   const gl = canvas.getContext('webgl2', { depth: false, stencil: false, antialias: false })
-  const loaded = new Set<number>()
+  /** De cada juego de vistas, las imágenes ya cargadas y las pedidas. */
+  const sets = VIEW_SETS.map(() => ({ textures: new Map<number, WebGLTexture>(), asked: new Set<number>() }))
+  let using = 0
+  let wanted = 0
   let place: ((name: string) => WebGLUniformLocation | null) | null = null
   /** Si la tablet corta los gráficos hay que cargarlo todo otra vez: lo pedido antes ya no vale. */
   let life = 0
-  let nearAsked = false
   let lastDrawn = ''
 
-  const load = async (sheet: { unit: number; file: string }) => {
+  const complete = (set: number) => sets[set].textures.has(ALL.unit) && sets[set].textures.has(HEIGHTS.unit)
+  /** Dos juegos a la vez son mucha memoria para la tablet: solo se guarda el que se usa. */
+  const drop = (set: number) => {
+    for (const texture of sets[set].textures.values()) gl?.deleteTexture(texture)
+    sets[set].textures.clear()
+    sets[set].asked.clear()
+  }
+
+  const load = async (set: number, sheet: Sheet) => {
     const mine = life
     const image = new Image()
-    image.src = `${import.meta.env.BASE_URL}${sheet.file}`
+    image.src = `${import.meta.env.BASE_URL}${sheet.file}${VIEW_SETS[set].suffix}.webp`
     try {
       await image.decode()
     } catch {
-      window.setTimeout(() => { if (mine === life) void load(sheet) }, RETRY_MS)
+      window.setTimeout(() => { if (mine === life) void load(set, sheet) }, RETRY_MS)
       return
     }
     if (!gl || mine !== life || gl.isContextLost()) return
+    if (set !== using && set !== wanted) { drop(set); return }
     const isHeight = sheet.unit === HEIGHTS.unit
-    gl.activeTexture(gl.TEXTURE0 + sheet.unit)
-    gl.bindTexture(gl.TEXTURE_2D, gl.createTexture())
+    const texture = gl.createTexture()
+    gl.activeTexture(gl.TEXTURE0 + LOADING_UNIT)
+    gl.bindTexture(gl.TEXTURE_2D, texture)
     gl.pixelStorei(gl.UNPACK_PREMULTIPLY_ALPHA_WEBGL, true)
     gl.pixelStorei(gl.UNPACK_COLORSPACE_CONVERSION_WEBGL, gl.NONE)
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
@@ -134,9 +161,14 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, isHeight ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR)
     if (!isHeight) gl.generateMipmap(gl.TEXTURE_2D)
-    loaded.add(sheet.unit)
+    sets[set].textures.set(sheet.unit, texture)
     lastDrawn = ''
     api.onChange?.()
+  }
+  const ask = (set: number, sheet: Sheet) => {
+    if (sets[set].asked.has(sheet.unit)) return
+    sets[set].asked.add(sheet.unit)
+    void load(set, sheet)
   }
 
   const start = () => {
@@ -151,14 +183,12 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
     gl.uniform1i(place('all'), ALL.unit)
     gl.uniform1i(place('near'), NEAR.unit)
     gl.uniform1i(place('heights'), HEIGHTS.unit)
-    gl.uniform2f(place('drawn'), ...direction(CAR_PITCH_DEG))
-    void load(ALL)
-    void load(HEIGHTS)
+    ask(using, ALL)
+    ask(using, HEIGHTS)
   }
   const forget = () => {
     life += 1
-    loaded.clear()
-    nearAsked = false
+    sets.forEach((_, set) => drop(set))
     place = null
   }
   const lost = (event: Event) => {
@@ -169,31 +199,43 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
   }
 
   const api: CarCanvas = {
-    get ready() { return loaded.has(ALL.unit) && loaded.has(HEIGHTS.unit) },
+    get ready() { return complete(using) },
     onChange: null,
-    draw(relativeDeg, mapPitchDeg, sidePx) {
+    draw(relativeDeg, mapPitchDeg, sidePx, eyePx) {
       if (!gl || !place || !api.ready) return
       const side = Math.min(MAX_SIDE_PX, Math.max(16, Math.round(sidePx)))
       const sharp = needsSharpCar(side)
-      if (sharp && !nearAsked) {
-        nearAsked = true
-        void load(NEAR)
+      wanted = mapPitchDeg > LANDSCAPE_FROM_DEG ? 1 : 0
+      for (const sheet of sharp ? [ALL, HEIGHTS, NEAR] : [ALL, HEIGHTS]) ask(wanted, sheet)
+      // Se cambia de juego cuando el otro está entero: si no, el coche desaparecería o se vería borroso un momento.
+      if (wanted !== using && complete(wanted) && (!sharp || sets[wanted].textures.has(NEAR.unit))) {
+        drop(using)
+        using = wanted
+        lastDrawn = ''
       }
-      const key = `${relativeDeg.toFixed(2)} ${mapPitchDeg.toFixed(2)} ${side}`
+      const eyeM = eyePx / sidePx * FRAME_M
+      const key = `${relativeDeg.toFixed(2)} ${mapPitchDeg.toFixed(2)} ${side} ${eyeM.toFixed(1)}`
       if (key === lastDrawn) return
       lastDrawn = key
       const needed = Math.ceil(side / SIDE_STEP_PX) * SIDE_STEP_PX
       if (canvas.width < needed || canvas.width > needed * 2) canvas.width = canvas.height = needed
       // Cada punto del lienzo es uno de la pantalla: si no, el navegador lo reescala y lo emborrona.
       canvas.style.transform = `scale(${canvas.width / side})`
-      const { views, mixing, pitchDeg, leanDeg } = carOnScreen(relativeDeg, mapPitchDeg)
-      const { turns, heightTiles, tiles } = viewUniforms(views, sharp && loaded.has(NEAR.unit))
+      const { textures } = sets[using]
+      for (const [unit, texture] of textures) {
+        gl.activeTexture(gl.TEXTURE0 + unit)
+        gl.bindTexture(gl.TEXTURE_2D, texture)
+      }
+      const { views, mixing, pitchDeg, leanDeg } = carOnScreen(relativeDeg, mapPitchDeg, VIEW_SETS[using].pitchDeg)
+      const { turns, heightTiles, tiles } = viewUniforms(views, sharp && textures.has(NEAR.unit))
       // Medio nivel más nítido de lo normal: el coche se ve pequeño y tiene mucho detalle.
       const detail = ({ tilePx }: { tilePx: number }) => Math.min(3, Math.max(0, Math.log2(tilePx / side) - .5))
       gl.viewport(0, canvas.height - side, side, side)
       gl.uniform1f(place('side'), side)
       gl.uniform1f(place('bottom'), canvas.height - side)
       gl.uniform1f(place('mixing'), mixing)
+      gl.uniform1f(place('eye'), eyeM)
+      gl.uniform2f(place('drawn'), ...direction(VIEW_SETS[using].pitchDeg))
       gl.uniform2f(place('shown'), ...direction(pitchDeg))
       gl.uniform2f(place('lean'), ...direction(leanDeg))
       gl.uniform2f(place('lods'), detail(ALL), detail(NEAR))

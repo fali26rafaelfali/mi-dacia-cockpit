@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { createCarCanvas, needsSharpCar, viewUniforms } from './carView'
 
+const EYE_PX = 900
 const views = (frame: number) => [{ frame, turnDeg: 2 }, { frame: (frame + 1) % 72, turnDeg: -3 }]
 
 test('cada vista coge su casilla en la imagen del coche y en la de alturas', () => {
@@ -28,14 +29,16 @@ test('pide la nítida antes de que la normal se quede justa', () => {
 function fakeGraphics() {
   const drawn = vi.fn()
   const loseContext = vi.fn()
+  const createTexture = vi.fn(() => ({}))
+  const deleteTexture = vi.fn()
   const special: Record<string, unknown> = {
     drawArrays: drawn, getProgramParameter: () => true, isContextLost: () => false, getExtension: () => ({ loseContext }),
-    createProgram: () => ({}), createShader: () => ({}), createTexture: () => ({}), getUniformLocation: () => ({}),
+    createProgram: () => ({}), createShader: () => ({}), createTexture, deleteTexture, getUniformLocation: () => ({}),
   }
   const gl = new Proxy({}, { get: (_target, name: string) => special[name] ?? (/^[A-Z]/.test(name) ? 0 : () => undefined) })
   const canvas = document.createElement('canvas')
   canvas.getContext = (() => gl) as unknown as HTMLCanvasElement['getContext']
-  return { canvas, drawn, loseContext }
+  return { canvas, drawn, loseContext, createTexture, deleteTexture }
 }
 
 let asked: string[]
@@ -60,17 +63,17 @@ test('avisa cuando el coche ya se puede dibujar y pide la imagen nítida solo si
   const car = createCarCanvas(canvas)
   const changed = vi.fn()
   car.onChange = changed
-  car.draw(0, 58, 200)
+  car.draw(0, 58, 200, EYE_PX)
   expect(car.ready).toBe(false)
   expect(drawn).not.toHaveBeenCalled()
   await settle()
   expect(car.ready).toBe(true)
   expect(changed).toHaveBeenCalled()
   expect(asked).toEqual(['dacia-stepway-3d.webp', 'dacia-stepway-height.webp'])
-  car.draw(0, 58, 200)
+  car.draw(0, 58, 200, EYE_PX)
   expect(asked).toHaveLength(2)
-  car.draw(0, 58, 500)
-  car.draw(1, 58, 500)
+  car.draw(0, 58, 500, EYE_PX)
+  car.draw(1, 58, 500, EYE_PX)
   expect(asked.slice(2)).toEqual(['dacia-stepway-near.webp'])
 })
 
@@ -78,15 +81,57 @@ test('parado no vuelve a dibujar y el lienzo tiene los mismos píxeles que la pa
   const { canvas, drawn } = fakeGraphics()
   const car = createCarCanvas(canvas)
   await settle()
-  for (let i = 0; i < 5; i++) car.draw(12, 58, 200)
+  for (let i = 0; i < 5; i++) car.draw(12, 58, 200, EYE_PX)
   expect(drawn).toHaveBeenCalledTimes(1)
   expect(canvas.width).toBe(256)
   expect(canvas.style.transform).toBe(`scale(${256 / 200})`)
-  car.draw(12.5, 58, 200)
+  car.draw(12.5, 58, 200, EYE_PX)
   expect(drawn).toHaveBeenCalledTimes(2)
   // Muy de cerca no crece sin fin.
-  car.draw(12.5, 58, 5000)
+  car.draw(12.5, 58, 5000, EYE_PX)
   expect(canvas.width).toBe(1024)
+  // Con la cámara más cerca cambia la perspectiva: hay que dibujarlo otra vez.
+  const times = drawn.mock.calls.length
+  car.draw(12.5, 58, 5000, EYE_PX * 2)
+  expect(drawn).toHaveBeenCalledTimes(times + 1)
+})
+
+test('en Paisaje usa sus propias vistas y no suelta las otras hasta tenerlas todas', async () => {
+  const { canvas, drawn, deleteTexture } = fakeGraphics()
+  const car = createCarCanvas(canvas)
+  await settle()
+  car.draw(0, 58, 500, EYE_PX)
+  await settle()
+  asked = []
+  car.draw(0, 72, 500, EYE_PX)
+  expect(asked).toEqual(['dacia-stepway-3d-paisaje.webp', 'dacia-stepway-height-paisaje.webp', 'dacia-stepway-near-paisaje.webp'])
+  expect(car.ready).toBe(true)
+  expect(deleteTexture).not.toHaveBeenCalled()
+  await settle()
+  car.draw(0, 72, 500, EYE_PX)
+  expect(deleteTexture).toHaveBeenCalledTimes(3)
+  expect(car.ready).toBe(true)
+  const times = drawn.mock.calls.length
+  car.draw(0, 72, 500, EYE_PX)
+  expect(drawn).toHaveBeenCalledTimes(times)
+  // Al volver al mapa normal las pide otra vez.
+  asked = []
+  car.draw(0, 58, 500, EYE_PX)
+  expect(asked).toHaveLength(3)
+})
+
+test('si sale de Paisaje antes de que carguen sus vistas, no se quedan ocupando memoria', async () => {
+  const { canvas, createTexture } = fakeGraphics()
+  const car = createCarCanvas(canvas)
+  await settle()
+  const times = createTexture.mock.calls.length
+  car.draw(0, 72, 200, EYE_PX)
+  car.draw(0, 58, 200, EYE_PX)
+  await settle()
+  expect(createTexture).toHaveBeenCalledTimes(times)
+  asked = []
+  car.draw(0, 72, 200, EYE_PX)
+  expect(asked).toHaveLength(2)
 })
 
 test('sin cobertura sigue intentándolo', async () => {
@@ -130,6 +175,6 @@ test('sin gráficos no falla: se queda el círculo', () => {
   const canvas = document.createElement('canvas')
   canvas.getContext = (() => null) as unknown as HTMLCanvasElement['getContext']
   const car = createCarCanvas(canvas)
-  expect(() => { car.draw(0, 58, 200); car.remove() }).not.toThrow()
+  expect(() => { car.draw(0, 58, 200, EYE_PX); car.remove() }).not.toThrow()
   expect(car.ready).toBe(false)
 })

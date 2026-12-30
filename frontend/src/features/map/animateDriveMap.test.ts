@@ -52,7 +52,7 @@ function setup() {
   const map = {
     on: (name: string, listener: () => void) => events.set(name, listener), off: vi.fn(),
     getCanvasContainer: () => surface, getContainer: () => container,
-    getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding,
+    getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding, getVerticalFieldOfView: () => 36.87,
     getSource, scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
     jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(), isZooming: vi.fn(() => false), queryTerrainElevation: vi.fn<(at: Coordinate) => number | null>(() => 12),
   }
@@ -63,7 +63,7 @@ function setup() {
   const onAwayChange = vi.fn()
   const onCloseChange = vi.fn()
   const car = document.createElement('div')
-  const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number) => void>() }
+  const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number, eyePx: number) => void>() }
   const ground = document.createElement('div')
   const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange, onCloseChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]
@@ -334,10 +334,15 @@ test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y desca
   expect(scene.node.classList.contains('is-close')).toBe(true)
   expect(scene.car.style.transform).toContain('scale(')
   // Se dibuja con la inclinación del mapa y del tamaño del recuadro de 160 px ya escalado.
-  const [relativeDeg, pitchDeg, sidePx] = scene.carCanvas.draw.mock.lastCall!
+  const [relativeDeg, pitchDeg, sidePx, eyePx] = scene.carCanvas.draw.mock.lastCall!
   expect(relativeDeg).toBeCloseTo(Number(/rotate\(([-\d.e]+)deg/.exec(scene.ground.style.transform)![1]), 6)
   expect(pitchDeg).toBe(scene.view.pitch)
-  expect(sidePx).toBeCloseTo(160 * Number(/scale\(([\d.]+)/.exec(scene.car.style.transform)![1]), 6)
+  const scale = Number(/scale\(([\d.]+)/.exec(scene.car.style.transform)![1])
+  expect(sidePx).toBeCloseTo(160 * scale, 6)
+  // El coche, su sombra y sus faros se ven con la perspectiva del mapa: la cámara está a 1,5 veces el alto.
+  expect(eyePx).toBeCloseTo(900, 0)
+  expect(scene.ground.style.transform).toMatch(/^perspective\(.*rotateX\(.*rotate\(/)
+  expect(Number(/perspective\(([\d.]+)/.exec(scene.ground.style.transform)![1]) * scale).toBeCloseTo(eyePx, 3)
   // Lo recorrido y la flecha del giro: como mucho cuatro veces por segundo cada uno.
   const trail = scene.getSource('route-travelled')
   expect(trail.setData).toHaveBeenCalledOnce()

@@ -28,6 +28,8 @@ export default defineConfig({
     },
     VitePWA({
       registerType: 'autoUpdate',
+      // El coche del mapa tiene que salir también sin cobertura.
+      includeAssets: ['dacia-stepway-3d.webp', 'dacia-stepway-top.webp'],
       manifest: {
         name: 'Mi Dacia Cockpit',
         short_name: 'Dacia',

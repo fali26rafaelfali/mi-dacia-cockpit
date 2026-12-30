@@ -8,7 +8,7 @@ import { archiveTrip } from './tripHistory'
 import { advanceTrip, type TripFix } from './tripMeter'
 import type { Coordinate, DemoDriveController, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
-import { chooseHeading, projectOnRoute, routeHeading } from './vehicleMotion'
+import { chooseHeading, projectOnRoute, type CarHeading } from './vehicleMotion'
 
 /** Lo máximo que se puede perder si la tablet cierra la app de golpe. */
 const SAVE_EVERY_MS = 10_000
@@ -42,13 +42,12 @@ export interface RealDriveController extends DemoDriveController {
   error: string | null
 }
 
-interface RealState {
+interface RealState extends CarHeading {
   distanceM: number
   speedKph: number
   elapsedS: number
   playing: boolean
   coordinate: readonly [number, number] | null
-  bearingDeg: number | null
   accuracyM: number | null
   altitudeM: number | null
   offRoute: boolean
@@ -66,6 +65,7 @@ const initialState = (): RealState => ({
   playing: false,
   coordinate: null,
   bearingDeg: null,
+  againstRoute: 0,
   accuracyM: null,
   altitudeM: null,
   offRoute: false,
@@ -221,7 +221,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
         distanceM,
         speedKph,
         maxSpeedKph: Math.max(current.maxSpeedKph, speedKph),
-        bearingDeg: chooseHeading({ gpsDeg, routeDeg: routeHeading(route.points, distanceM, 3, 4), offRoute, speedKph, previousDeg: current.bearingDeg }),
+        ...chooseHeading({ points: route.points, distanceM, gpsDeg, offRoute, speedKph, previous: current }),
         accuracyM,
         altitudeM: position.coords.altitude,
         offRoute,

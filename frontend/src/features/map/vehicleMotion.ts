@@ -10,7 +10,11 @@ const SNAP_M = 60
 /** Un coche no da marcha atrás porque el GPS se retrase: hasta esta distancia espera a que lo alcance. */
 const WAIT_M = 25
 /** Diferencia con la ruta a partir de la cual se cree al GPS: va en otra dirección. */
-export const OTHER_DIRECTION_DEG = 75
+const OTHER_DIRECTION_DEG = 75
+/** Tiene que decirlo dos veces seguidas: un dato suelto al arrancar puede ser disparatado. */
+const OTHER_DIRECTION_FIXES = 2
+/** El GPS da el rumbo con un par de segundos de retraso. */
+const HEADING_DELAY_S = 3
 /** Por debajo, el rumbo del GPS es ruido y haría girar el coche estando parado. */
 const MIN_HEADING_SPEED_KPH = 5
 
@@ -76,25 +80,49 @@ export function routeHeading(points: RoutePoint[], distanceM: number, behindM: n
   return distanceBetween(from.coordinate, to.coordinate) < .5 ? to.bearingDeg : bearingBetween(from.coordinate, to.coordinate)
 }
 
-export function chooseHeading({ gpsDeg, routeDeg, offRoute, speedKph, previousDeg }: {
+/**
+ * Si ese rumbo es el de la ruta aquí o el que tenía hace un momento. Al salir de una curva el GPS sigue dando
+ * el de la calle anterior: tomarlo por otra dirección hacía que el coche diera un salto y se pusiera de lado.
+ */
+export function followsRoute(points: RoutePoint[], distanceM: number, headingDeg: number, speedMps: number): boolean {
+  const from = distanceM + 8
+  const to = distanceM - 8 - speedMps * HEADING_DELAY_S
+  for (let metres = from; metres >= to; metres -= 4) {
+    if (Math.abs(angleBetween(routeHeading(points, metres, 3, 4), headingDeg)) <= OTHER_DIRECTION_DEG) return true
+  }
+  return false
+}
+
+export interface CarHeading {
+  bearingDeg: number | null
+  /** Datos seguidos del GPS que dicen que va en otra dirección que la ruta. */
+  againstRoute: number
+}
+
+/** Dentro de la ruta su dirección es más fiable que el GPS, salvo que se circule al revés o cruzándola. */
+export function chooseHeading({ points, distanceM, gpsDeg, offRoute, speedKph, previous }: {
+  points: RoutePoint[]
+  distanceM: number
   gpsDeg: number | null
-  routeDeg: number
   offRoute: boolean
   speedKph: number
-  previousDeg: number | null
-}): number {
-  if (speedKph < MIN_HEADING_SPEED_KPH || gpsDeg === null) return offRoute || speedKph < MIN_HEADING_SPEED_KPH ? previousDeg ?? routeDeg : routeDeg
-  // Dentro de la ruta su dirección es más fiable que el GPS, salvo que se circule al revés o cruzándola.
-  return offRoute || Math.abs(angleBetween(routeDeg, gpsDeg)) > OTHER_DIRECTION_DEG ? gpsDeg : routeDeg
+  previous: CarHeading
+}): CarHeading & { bearingDeg: number } {
+  const routeDeg = routeHeading(points, distanceM, 3, 4)
+  const headingDeg = speedKph < MIN_HEADING_SPEED_KPH ? previous.bearingDeg : gpsDeg ?? previous.bearingDeg
+  if (headingDeg === null) return { bearingDeg: routeDeg, againstRoute: 0 }
+  if (offRoute) return { bearingDeg: headingDeg, againstRoute: OTHER_DIRECTION_FIXES }
+  const againstRoute = followsRoute(points, distanceM, headingDeg, speedKph / 3.6) ? 0 : previous.againstRoute + 1
+  return { bearingDeg: againstRoute < OTHER_DIRECTION_FIXES ? routeDeg : headingDeg, againstRoute }
 }
 
 /**
  * Metros que se corrigen en este instante. El GPS baila unos metros en cada dato: corregirlos de golpe
- * hacía que el coche pareciera acelerar y frenar. Los errores grandes sí se corrigen deprisa.
+ * hacía que el coche pareciera acelerar y frenar. Cuanto más lejos está, más deprisa, pero sin escalones.
  */
 function correction(errorM: number, speedMps: number, dt: number): number {
-  if (errorM > 15) return errorM * (1 - Math.exp(-dt / .5))
-  return Math.min(errorM * (1 - Math.exp(-dt / 1.2)), Math.max(1.5, speedMps * .25) * dt)
+  const fastest = Math.max(1.5, speedMps * .25) + Math.max(0, errorM - 6) * .6
+  return Math.min(errorM * (1 - Math.exp(-dt / 1.2)), fastest * dt)
 }
 
 export interface AlongRoute {

@@ -1,11 +1,11 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { animateDriveMap, type CameraMemory } from './animateDriveMap'
-import { buildDriveRoute, distanceBetween } from './route'
+import { bearingBetween, buildDriveRoute, distanceBetween } from './route'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
 import { LANE_OFFSET_M } from './scale'
-import { angleBetween, moveCoordinate } from './vehicleMotion'
+import { angleBetween, chooseHeading, moveCoordinate } from './vehicleMotion'
 
 const FRAME_MS = 34
 const START: Coordinate = [-5.35, 36.17]
@@ -57,14 +57,15 @@ function setup() {
   const live = { current: pose(route, 100, { isPlaying: false, speedKph: 0 }) }
   const onAwayChange = vi.fn()
   const car = document.createElement('div')
-  const carSprite = document.createElement('div')
-  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carSprite, beam: document.createElement('div'), pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
+  const carViews = [document.createElement('div'), document.createElement('div')]
+  const ground = document.createElement('div')
+  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carViews, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]
   const pointer = (type: string, pointerId: number, clientX: number, isPrimary = pointerId === 1) => {
     surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
   }
   document.body.append(surface)
-  return { map, view, live, memory, marker, node, car, carSprite, surface, setData, events, onAwayChange, start, carAt, pointer }
+  return { map, view, live, memory, marker, node, car, carViews, ground, surface, setData, events, onAwayChange, start, carAt, pointer }
 }
 
 function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
@@ -156,7 +157,7 @@ test('en una esquina el coche y la cámara giran poco a poco hasta la calle nuev
   const scene = setup()
   const camera = scene.start()
   drive(scene, 4, 500)
-  expect(Math.abs(scene.view.bearing)).toBeLessThan(1)
+  expect(Math.abs(angleBetween(0, scene.view.bearing))).toBeLessThan(1)
   let previous = scene.view.bearing
   drive(scene, 7, 556, undefined, () => {
     expect(Math.abs(angleBetween(previous, scene.view.bearing))).toBeLessThan(8)
@@ -208,6 +209,38 @@ test('dobla la esquina trazando la curva: ni pivota en el sitio ni da saltos', (
   // Redondea la esquina, pero no la recorta por encima de la acera.
   expect(passed).toBeLessThan(8)
   camera.stop()
+})
+
+test('con el rumbo del GPS retrasado coge la curva sin saltos y sin ponerse de lado', () => {
+  for (const [side, turnDeg] of [['derecha', 90], ['izquierda', -90]] as const) {
+    const way = buildDriveRoute([START, CORNER, moveCoordinate(CORNER, turnDeg, 600)], 'osrm')
+    const scene = setup()
+    const camera = scene.start(way)
+    const speedKph = 25
+    const headingNow = () => scene.view.bearing + Number(/rotate\(([-\d.e]+)deg/.exec(scene.ground.style.transform)![1])
+    let state = { bearingDeg: null as number | null, againstRoute: 0 }
+    let previous = { at: scene.carAt, position: START, heading: 0, bearing: 0 }
+    for (let second = 0; second < 18; second += 1) {
+      const distanceM = 550 + second * speedKph / 3.6
+      const gpsDeg = pointAtDistance(way.points, distanceM - 2 * speedKph / 3.6).bearingDeg
+      state = chooseHeading({ points: way.points, distanceM, gpsDeg, offRoute: false, speedKph, previous: state })
+      scene.live.current = pose(way, distanceM, { speedKph, bearingDeg: state.bearingDeg! })
+      run(1000, () => {
+        const current = { ...previous, position: scene.carAt(), heading: headingNow(), bearing: scene.view.bearing }
+        if (second >= 3) {
+          // Grados por segundo del coche y de la cámara. Antes, a mitad de la curva, pasaba de 800.
+          expect(Math.abs(angleBetween(previous.heading, current.heading)) / FRAME_MS * 1000, side).toBeLessThan(85)
+          expect(Math.abs(angleBetween(previous.bearing, current.bearing)) / FRAME_MS * 1000, side).toBeLessThan(70)
+          // Avanza hacia donde mira, y en la pantalla se le ve meterse un poco en la curva, nunca atravesado.
+          expect(Math.abs(angleBetween(bearingBetween(previous.position, current.position), current.heading)), side).toBeLessThan(8)
+          expect(Math.abs(angleBetween(current.bearing, current.heading)), side).toBeLessThan(30)
+        }
+        previous = current
+      })
+    }
+    expect(angleBetween(scene.view.bearing, turnDeg)).toBeCloseTo(0, 0)
+    camera.stop()
+  }
 })
 
 test('al arrancar y al frenar cambia de velocidad poco a poco', () => {
@@ -281,7 +314,8 @@ test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y desca
   drive(scene, 4, 100)
   expect(scene.node.classList.contains('is-close')).toBe(true)
   expect(scene.car.style.transform).toContain('scale(')
-  expect(scene.carSprite.style.backgroundPosition).toMatch(/px/)
+  expect(scene.carViews[0].style.backgroundPosition).toMatch(/px/)
+  expect(scene.carViews.reduce((sum, { style }) => sum + Number(style.opacity), 0)).toBeCloseTo(1, 9)
   // Lo recorrido y la flecha del giro: como mucho cuatro veces por segundo cada uno.
   expect(scene.setData.mock.calls.length).toBeLessThanOrEqual(2 * 4 * 5)
   scene.live.current = { ...scene.live.current, isPlaying: false, speedKph: 0 }

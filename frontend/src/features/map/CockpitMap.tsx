@@ -4,7 +4,6 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
-import { CAR_COLUMNS, CAR_FRAMES } from './followCamera'
 import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCamera } from './animateDriveMap'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture, routeBounds } from './OsmFurniture'
@@ -37,7 +36,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
-  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carSprite: HTMLElement; beam: HTMLElement; pinCar: HTMLElement } | null>(null)
+  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carViews: HTMLElement[]; ground: HTMLElement; pinCar: HTMLElement } | null>(null)
   const cameraRef = useRef<DriveCamera | null>(null)
   const memoryRef = useRef<CameraMemory>({ follow: false, manualZoom: null, playing: false })
   const weatherAtRef = useRef<Coordinate | null>(null)
@@ -147,13 +146,18 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     markerTip.className = 'cockpit-vehicle-pin__tip'
     const closeCar = document.createElement('div')
     closeCar.className = 'cockpit-vehicle-pin__close-car'
-    const beam = document.createElement('div')
-    beam.className = 'cockpit-vehicle-pin__beam'
-    const carSprite = document.createElement('div')
-    carSprite.className = 'cockpit-vehicle-pin__sprite'
-    carSprite.style.backgroundImage = `url(${import.meta.env.BASE_URL}dacia-stepway-3d.webp)`
-    carSprite.style.backgroundSize = `${CAR_COLUMNS * 100}% ${CAR_FRAMES / CAR_COLUMNS * 100}%`
-    closeCar.append(beam, carSprite)
+    const ground = document.createElement('div')
+    ground.className = 'cockpit-vehicle-pin__ground'
+    for (const part of ['shadow', 'beam']) ground.appendChild(document.createElement('div')).className = `cockpit-vehicle-pin__${part}`
+    const carBody = document.createElement('div')
+    carBody.className = 'cockpit-vehicle-pin__body'
+    const carViews = [0, 1].map(() => {
+      const view = document.createElement('div')
+      view.className = 'cockpit-vehicle-pin__sprite'
+      return view
+    })
+    carBody.append(...carViews)
+    closeCar.append(ground, carBody)
     markerNode.append(markerBubble, markerTip, closeCar)
     const map = new maplibregl.Map({
       container: hostRef.current,
@@ -183,7 +187,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     map.keyboard.disableRotation()
     mapRef.current = map
     const marker = createVehicleMarker(map, markerNode, DEMO_MAP_INITIAL_VIEW.center)
-    vehicleRef.current = { marker, car: closeCar, carSprite, beam, pinCar: markerCar }
+    vehicleRef.current = { marker, car: closeCar, carViews, ground, pinCar: markerCar }
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
     const foldAttribution = window.setTimeout(() => {
       const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib')

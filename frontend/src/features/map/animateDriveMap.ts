@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { CAR_BODY_PX, needsSharpCar, paintCarView } from './carView'
 import { drivePath } from './drivePath'
-import { autoZoom, blendCamera, CAR_COLUMNS, carOnScreen, pitchForZoom, type CameraPose } from './followCamera'
+import { autoZoom, blendCamera, carOnScreen, pitchForZoom, type CameraPose } from './followCamera'
 import { updateNextManeuver } from './Maneuvers3D'
 import { getNavigationInstruction } from './navigation'
 import { distanceBetween } from './route'
@@ -9,7 +10,7 @@ import { createPacer } from './pacer'
 import { laneMeasures } from './scale'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
-import { angleBetween, chaseCoordinate, chaseDistance, moveCoordinate, OTHER_DIRECTION_DEG, routeHeading, sliceRoute, smoothAngle, spring } from './vehicleMotion'
+import { angleBetween, chaseCoordinate, chaseDistance, followsRoute, moveCoordinate, routeHeading, sliceRoute, spring } from './vehicleMotion'
 
 /** Sin datos nuevos del GPS el coche sigue como mucho este tiempo (túneles). */
 const MAX_PREDICTION_S = 2
@@ -19,12 +20,16 @@ const RETURN_AFTER_MS = 10_000
 const RETURN_SPEED_KPH = 5
 const MIN_ZOOM = 4
 const MAX_ZOOM = 21
-/** Lado en App.css de cada imagen del coche, que abarca 5,2 m, y ancho de la carrocería dentro de ella. */
-const CAR_FRAME_PX = 160
-const CAR_BODY_PX = CAR_FRAME_PX * 1.85 / 5.2
+/** Rapidez con la que gira el coche: por la ruta sigue la curva; suelto, el GPS solo da un rumbo por segundo. */
+const STEER_STIFFNESS = 25
+const LOOSE_STEER_STIFFNESS = 5
+/** Al volver a la ruta recupera la dirección firme poco a poco. */
+const STEER_SETTLE_S = 1.5
 /** Rapidez con la que la cámara gira hacia la calle y ajusta el zoom por velocidad. */
-const TURN_STIFFNESS = 5
+const TURN_STIFFNESS = 4.5
 const ZOOM_STIFFNESS = 1.8
+/** Lo que se adelanta la vista: menos de lo que tarda en girar, para que se vea al coche meterse en la curva. */
+const VIEW_AHEAD_S = .35
 const TRAIL_M = 3_000
 /** En un móvil las etiquetas ocupan media pantalla: ahí el coche va más arriba para que no lo tapen. */
 const NARROW_MAP_PX = 480
@@ -56,10 +61,10 @@ export interface DriveCamera {
 export interface DriveMapOptions {
   map: MapLibreMap
   marker: VehicleMarker
-  /** Coche visto de cerca, su imagen con todos los ángulos y la luz de sus faros sobre el suelo. */
+  /** Coche visto de cerca, sus dos vistas que se funden al girar y lo que va pintado en el suelo: sombra y faros. */
   car: HTMLElement
-  carSprite: HTMLElement
-  beam: HTMLElement
+  carViews: readonly HTMLElement[]
+  ground: HTMLElement
   /** Coche dentro del círculo, para ver el mapa de lejos. */
   pinCar: HTMLElement
   route: DriveRoute
@@ -94,7 +99,7 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
 /** Un único reloj visual para coche y cámara, independiente de los renders de React. */
-export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
+export function animateDriveMap({ map, marker, car, carViews, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
   const { points } = route
   const path = drivePath(route)
   const lane = laneMeasures(points[0].coordinate[1])
@@ -116,6 +121,8 @@ export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, rou
   /** Lo que queda por corregir al pasar de la ruta al GPS suelto, o al revés, para que no dé un salto. */
   let leftover: [number, number] = [0, 0]
   let heading = memory.vehicle?.heading ?? live.current.bearingDeg
+  let headingSpeed = 0
+  let steadyS = memory.vehicle ? 0 : STEER_SETTLE_S
   let closeView = false
 
   // Cámara
@@ -181,11 +188,11 @@ export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, rou
     closeView = closeView ? mapZoom >= 15.4 : mapZoom >= 15.5
     node.classList.toggle('is-close', closeView)
     const relative = heading - map.getBearing()
-    const { directionDeg, frame: view, turnDeg } = carOnScreen(relative, map.getPitch())
-    car.style.transform = `translateY(50%) scale(${lane.carWidthPx(mapZoom) / CAR_BODY_PX})`
-    carSprite.style.backgroundPosition = `${-(view % CAR_COLUMNS) * CAR_FRAME_PX}px ${-Math.floor(view / CAR_COLUMNS) * CAR_FRAME_PX}px`
-    carSprite.style.transform = `rotate(${turnDeg}deg)`
-    beam.style.transform = `scaleY(${Math.cos(map.getPitch() * Math.PI / 180)}) rotate(${relative}deg)`
+    const { directionDeg, views } = carOnScreen(relative, map.getPitch())
+    const bodyWidthPx = lane.carWidthPx(mapZoom)
+    car.style.transform = `translateY(50%) scale(${bodyWidthPx / CAR_BODY_PX})`
+    views.forEach((view, index) => paintCarView(carViews[index], view, closeView && needsSharpCar(bodyWidthPx)))
+    ground.style.transform = `scaleY(${Math.cos(map.getPitch() * Math.PI / 180)}) rotate(${relative}deg)`
     pinCar.style.transform = `rotate(${directionDeg}deg)`
   }
 
@@ -195,7 +202,7 @@ export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, rou
       const restarted = lastPose && !pose.isPlaying && pose.distanceM === 0 && lastPose.distanceM > 0
       if (restarted) shownM = null
       const onRoute = distanceBetween(pointAtDistance(points, pose.distanceM).coordinate, pose.coordinate) < 1
-      alongRoute = onRoute && Math.abs(angleBetween(routeHeading(points, pose.distanceM, 3, 4), pose.bearingDeg)) <= OTHER_DIRECTION_DEG
+      alongRoute = onRoute && followsRoute(points, pose.distanceM, pose.bearingDeg, pose.speedKph / 3.6)
       poseAt = now
       lastPose = pose
       keepMoving()
@@ -212,14 +219,14 @@ export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, rou
       shownM = Math.min(route.distanceM, next.distanceM)
       shownSpeed = next.speedMps
       freePosition = null
-      const onPath = pointAtDistance(path, shownM)
-      base = onPath.coordinate
-      goalHeading = onPath.bearingDeg
-      // La cámara mira un poco más allá: empieza a girar antes de la curva, como la vista del conductor.
-      viewHeading = routeHeading(path, shownM, 0, Math.min(60, Math.max(12, shownSpeed * 1.5)))
+      base = pointAtDistance(path, shownM).coordinate
+      // Se mira un poco más allá lo justo para compensar la inercia: el coche apunta hacia donde va.
+      goalHeading = pointAtDistance(path, Math.min(route.distanceM, shownM + shownSpeed * 2 / STEER_STIFFNESS)).bearingDeg
+      // La cámara sigue al coche. Si gira antes que él, se le ve torcido y luego se endereza de golpe.
+      viewHeading = routeHeading(path, shownM, 0, Math.max(2, shownSpeed * VIEW_AHEAD_S))
     } else {
       shownSpeed += (speed - shownSpeed) * (1 - Math.exp(-dt / .35))
-      freePosition = chaseCoordinate(freePosition ?? shown, moveCoordinate(pose.coordinate, pose.bearingDeg, ahead), pose.bearingDeg, shownSpeed, dt)
+      freePosition = chaseCoordinate(freePosition ?? shown, moveCoordinate(pose.coordinate, pose.bearingDeg, ahead), heading, shownSpeed, dt)
       shownM = pose.distanceM
       base = freePosition
       goalHeading = pose.bearingDeg
@@ -227,11 +234,18 @@ export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, rou
     }
     // La primera vez se coloca ya en su carril; después de una ruta anterior, sigue desde donde se veía.
     const visible = wasAlong !== null || memory.vehicle !== undefined
-    if (visible && wasAlong !== alongRoute && distanceBetween(shown, base) < 150) leftover = [shown[0] - base[0], shown[1] - base[1]]
+    if (visible && wasAlong !== alongRoute) {
+      steadyS = 0
+      if (distanceBetween(shown, base) < 150) leftover = [shown[0] - base[0], shown[1] - base[1]]
+    }
     const remaining = Math.exp(-dt / .4)
     leftover = [leftover[0] * remaining, leftover[1] * remaining]
     shown = [base[0] + leftover[0], base[1] + leftover[1]]
-    heading = smoothAngle(heading, goalHeading, dt, alongRoute ? .07 : .3)
+    steadyS += dt
+    const steer = LOOSE_STEER_STIFFNESS + (alongRoute ? (STEER_STIFFNESS - LOOSE_STEER_STIFFNESS) * Math.min(1, steadyS / STEER_SETTLE_S) : 0)
+    const [steerLeft, nextHeadingSpeed] = spring(angleBetween(goalHeading, heading), headingSpeed, steer, dt)
+    heading = goalHeading + steerLeft
+    headingSpeed = nextHeadingSpeed
     return viewHeading
   }
 

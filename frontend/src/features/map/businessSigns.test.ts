@@ -117,17 +117,6 @@ test('se toca la placa y avisa de cuál es; en el mapa vacío avisa de que ningu
   expect(picked).toEqual([expect.objectContaining({ id: 11, name: 'Estación Norte', coordinate: FUEL.at }), null])
 })
 
-test('en la vista global no queda ninguno y al volver salen otra vez', () => {
-  const { signs, shown } = setup([FUEL])
-  vi.advanceTimersByTime(1_000)
-  signs.setHidden(true)
-  vi.advanceTimersByTime(1_000)
-  expect(shown()).toEqual([])
-  signs.setHidden(false)
-  vi.advanceTimersByTime(1_000)
-  expect(shown()).toEqual([11])
-})
-
 test('con el mapa quieto no trabaja, y al parar suelta el mapa', () => {
   const { calls, signs, fire, handlers } = setup([FUEL])
   vi.advanceTimersByTime(3_000)

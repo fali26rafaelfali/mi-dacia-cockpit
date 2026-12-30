@@ -203,11 +203,10 @@ export function installLandscape(map: MapLibreMap): void {
 
 const localHour = () => { const now = new Date(); return now.getHours() + now.getMinutes() / 60 }
 
-/** Vuelve a poner la luz y el cielo, por ejemplo al salir de la vista global. */
+/** Vuelve a poner la luz y el cielo. */
 export function relight(map: MapLibreMap): void {
   const landscape = landscapes.get(map)
-  // En la vista global no hay paisaje, y ponerle cielo a la bola llena la consola de avisos.
-  if (!landscape || map.getProjection?.()?.type === 'globe') return
+  if (!landscape) return
   const { sky, buildings, mountains, slopes, field, ground, rain } = landscape
   mountains.setLight(landscape.light)
   slopes.setLight(landscape.settled)

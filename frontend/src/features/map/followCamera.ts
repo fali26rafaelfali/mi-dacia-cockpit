@@ -38,13 +38,15 @@ export const landscapePitch = (zoom: number) => interpolate([[8, 0], [11, 30], [
 /** De lejos ya no manda la calle: el mapa se pone derecho, con el norte arriba. Con margen, para que no dude. */
 export const northUp = (zoom: number, was: boolean) => zoom < (was ? 13.2 : 12.6)
 
-/** Lo que tapan del mapa el cartel de giro, los botones y las etiquetas, en píxeles. */
-export const COVERED = { top: 110, right: 90, bottom: 150, left: 50 }
+/** Lo que tapan del mapa el cartel de giro, los botones y las etiquetas, en píxeles. Arriba, con sitio para la chincheta del destino. */
+export const COVERED = { top: 140, right: 90, bottom: 150, left: 50 }
 /** Oeste, sur, este y norte. */
 export type Box = readonly [number, number, number, number]
 /** Península y Baleares. */
 const SPAIN: Box = [-9.4, 35.95, 4.4, 43.85]
 const WORLD_PX = 512
+/** Una ruta corta no se mira de más cerca que esto. */
+export const OVERVIEW_MAX_ZOOM = 15.8
 /** Niveles de zoom en los que el centro pasa del coche a España entera. */
 const FAR_LEVELS = 2
 
@@ -53,16 +55,29 @@ const fromWorld = ([x, y]: [number, number]): Coordinate => [x * 360 - 180, degr
 
 export interface FarView { center: Coordinate; zoom: number }
 
-/** Lo más lejos que se llega al alejar: España entera, y también la ruta y el coche si salen de ella. */
-export function farthestView(route: Box, [longitude, latitude]: Coordinate, width: number, height: number): FarView {
-  const [left, bottom] = toWorld([Math.min(SPAIN[0], route[0], longitude), Math.min(SPAIN[1], route[1], latitude)])
-  const [right, top] = toWorld([Math.max(SPAIN[2], route[2], longitude), Math.max(SPAIN[3], route[3], latitude)])
-  const pixels = Math.min(Math.max(100, width - COVERED.left - COVERED.right) / (right - left), Math.max(100, height - COVERED.top - COVERED.bottom) / (bottom - top))
+export const boxAround = (places: readonly Coordinate[]): Box =>
+  places.reduce<Box>(([west, south, east, north], [x, y]) => [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)], [180, 90, -180, -90])
+
+/** Desde dónde se ve esa zona entera, con el norte arriba, en lo que dejan libre los botones. */
+export function fitBox([west, south, east, north]: Box, width: number, height: number, covered = COVERED, maxZoom = Number.POSITIVE_INFINITY): FarView {
+  const [left, bottom] = toWorld([west, south])
+  const [right, top] = toWorld([east, north])
+  const pixels = Math.min(WORLD_PX * 2 ** maxZoom, Math.max(100, width - covered.left - covered.right) / (right - left), Math.max(100, height - covered.top - covered.bottom) / (bottom - top))
   return {
     zoom: Math.log2(pixels / WORLD_PX),
-    center: fromWorld([(left + right - (COVERED.left - COVERED.right) / pixels) / 2, (top + bottom - (COVERED.top - COVERED.bottom) / pixels) / 2]),
+    center: fromWorld([(left + right - (covered.left - covered.right) / pixels) / 2, (top + bottom - (covered.top - covered.bottom) / pixels) / 2]),
   }
 }
+
+/** La ruta entera. «Centrar» taparía el coche o el destino: se le deja sitio al lado o por encima, lo que menos aleje. */
+export function routeView(box: Box, width: number, height: number): FarView {
+  const [above, beside] = [{ ...COVERED, bottom: 200 }, { ...COVERED, right: 175 }].map((covered) => fitBox(box, width, height, covered, OVERVIEW_MAX_ZOOM))
+  return above.zoom > beside.zoom ? above : beside
+}
+
+/** Lo más lejos que se llega al alejar: España entera, y también la ruta y el coche si salen de ella. */
+export const farthestView = (route: Box, car: Coordinate, width: number, height: number): FarView =>
+  fitBox(boxAround([[SPAIN[0], SPAIN[1]], [SPAIN[2], SPAIN[3]], [route[0], route[1]], [route[2], route[3]], car]), width, height)
 
 /** Dónde mira el mapa: al coche y, al alejarse del todo, a España entera. El coche no se sale de la pantalla. */
 export function farCenter(car: Coordinate, zoom: number, far: FarView): Coordinate {

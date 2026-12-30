@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { autoZoom, blendCamera, CAR_FRAMES, carOnScreen, COVERED, farCenter, farthestView, LANDSCAPE_PITCH_DEG, pitchForZoom, type CameraPose } from './followCamera'
+import { autoZoom, blendCamera, boxAround, CAR_FRAMES, carOnScreen, COVERED, farCenter, farthestView, OVERVIEW_MAX_ZOOM, routeView, LANDSCAPE_PITCH_DEG, pitchForZoom, type CameraPose } from './followCamera'
 import { angleBetween } from './vehicleMotion'
 
 test('a más velocidad se ve más lejos y al llegar a un giro se acerca', () => {
@@ -97,6 +97,26 @@ test('de lejos cabe España entera y centrada en lo que dejan libre los botones,
       expect(y).toBeLessThan(height - 80)
     }
     expect(farCenter(car, far.zoom + 2, far)).toBe(car)
+  }
+})
+
+test('la ruta entera cabe en lo que dejan libre los botones, sea larga, corta o solo quede la llegada', () => {
+  const world = ([longitude, latitude]: readonly [number, number]) => [(longitude + 180) / 360, (1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2]
+  const trips = [[[-5.35, 36.17], [-3.7, 40.42]], [[-5.35, 36.17], [-5.38, 36.21]], [[-5.35, 36.17], [-5.35, 36.17]]] as const
+  for (const [width, height] of [[590, 650], [1100, 550], [700, 460]]) {
+    for (const trip of trips) {
+      const { center, zoom } = routeView(boxAround(trip), width, height)
+      expect(zoom).toBeLessThanOrEqual(OVERVIEW_MAX_ZOOM)
+      for (const place of trip) {
+        const [x, y] = world(place).map((value, axis) => [width, height][axis] / 2 + (value - world(center)[axis]) * 512 * 2 ** zoom)
+        expect(x).toBeGreaterThan(COVERED.left - 1)
+        expect(x).toBeLessThan(width - COVERED.right + 1)
+        expect(y).toBeGreaterThan(COVERED.top - 1)
+        expect(y).toBeLessThan(height - COVERED.bottom + 1)
+        // Ni debajo de «Centrar».
+        expect(x < width - 170 || y < height - 195).toBe(true)
+      }
+    }
   }
 })
 

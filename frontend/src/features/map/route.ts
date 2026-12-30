@@ -273,11 +273,11 @@ function extractCoordinates(payload: unknown): Coordinate[] | null {
   return coordinates.map(([longitude, latitude]) => [longitude, latitude])
 }
 
-/** Lo que falta desde donde acaba la ruta hasta el destino pedido. */
-function extractLastGap(payload: unknown): number {
+/** Lo que hay entre lo pedido y la carretera: en la salida (0) o en el destino (-1). */
+function extractGap(payload: unknown, end: 0 | -1): number {
   const waypoints: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'waypoints') : null
-  const last: unknown = Array.isArray(waypoints) ? waypoints.at(-1) : null
-  const gapM: unknown = typeof last === 'object' && last !== null ? Reflect.get(last, 'distance') : 0
+  const waypoint: unknown = Array.isArray(waypoints) ? waypoints.at(end) : null
+  const gapM: unknown = typeof waypoint === 'object' && waypoint !== null ? Reflect.get(waypoint, 'distance') : 0
   return typeof gapM === 'number' ? gapM : 0
 }
 
@@ -319,10 +319,17 @@ function extractRoadSteps(payload: unknown): RoadStep[] {
   })
 }
 
+/** El rumbo del GPS llega tarde y las calles se curvan. */
+const HEADING_RANGE_DEG = 60
+/** Si en esa dirección la calle más cercana está más lejos, el rumbo era el de antes de girar. */
+const MAX_START_GAP_M = 40
+
+/** `headingDeg`: hacia dónde va el coche, para que la ruta no empiece mandándolo en dirección contraria. */
 export async function fetchDemoRoute(
   start: Coordinate,
   end: Coordinate,
   signal?: AbortSignal,
+  headingDeg: number | null = null,
 ): Promise<DriveRoute> {
   const coordinates = `${start[0]},${start[1]};${end[0]},${end[1]}`
   const url = `${OSRM_BASE_URL}/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=true`
@@ -330,12 +337,21 @@ export async function fetchDemoRoute(
   const timeout = window.setTimeout(() => requestController.abort(), 8_000)
   const forwardAbort = () => requestController.abort()
   signal?.addEventListener('abort', forwardAbort, { once: true })
-  try {
+  const askWithHeading = async (heading: number): Promise<unknown> => {
+    const response = await fetch(`${url}&bearings=${(Math.round(heading) + 360) % 360},${HEADING_RANGE_DEG};`, { signal: requestController.signal })
+    if (!response.ok) return null
+    const payload: unknown = await response.json()
+    return extractGap(payload, 0) > MAX_START_GAP_M ? null : payload
+  }
+  const ask = async (): Promise<unknown> => {
     const response = await fetch(url, { signal: requestController.signal })
     if (response.status === 400 && (await response.clone().json().catch(() => null) as { code?: string } | null)?.code === 'NoRoute') throw new NoRoadError(null)
     if (!response.ok) throw new Error(`OSRM respondió ${response.status}`)
-    const payload: unknown = await response.json()
-    const gapM = extractLastGap(payload)
+    return response.json()
+  }
+  try {
+    const payload = (headingDeg === null ? null : await askWithHeading(headingDeg)) ?? await ask()
+    const gapM = extractGap(payload, -1)
     if (gapM > MAX_LAST_GAP_M) throw new NoRoadError(gapM)
     const routeCoordinates = extractCoordinates(payload)
     if (!routeCoordinates || routeCoordinates.length < 2) {

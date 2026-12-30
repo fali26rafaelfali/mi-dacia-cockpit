@@ -1,7 +1,7 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { CAR_BODY_PX, CAR_FRAME_PX, type CarCanvas } from './carView'
 import { drivePath } from './drivePath'
-import { autoZoom, blendCamera, carOnScreen, farCenter, farthestView, landscapePitch, northUp, pitchForZoom, type Box, type CameraPose } from './followCamera'
+import { autoZoom, blendCamera, carOnScreen, farCenter, farthestView, landscapePitch, northUp, pitchForZoom, boxAround, routeView, type CameraPose, type FarView } from './followCamera'
 import { createManeuverPreview } from './Maneuvers3D'
 import { getNavigationInstruction } from './navigation'
 import { distanceBetween } from './route'
@@ -53,6 +53,8 @@ export interface CameraMemory {
   /** Zoom puesto a mano; null si lo elige la app según la velocidad. */
   manualZoom: number | null
   playing: boolean
+  /** Se está mirando la ruta entera, hasta que se pida volver al coche. */
+  overview?: boolean
   /** Sentado dentro del coche; null si se ve desde fuera. */
   seat?: SeatView | null
   /** Dónde se veía el coche, para seguir desde ahí con la ruta nueva. */
@@ -65,6 +67,8 @@ export interface DriveCamera {
   follow(zoom: number | null): void
   /** Deja el mapa suelto, sin seguir al coche. */
   release(): void
+  /** Enseña todo lo que queda de ruta, del coche al destino. */
+  showRoute(): void
   /** Entra en el coche o, con null, vuelve a verlo desde fuera como estaba. */
   sit(view: SeatView | null): void
   stop(): void
@@ -83,11 +87,11 @@ export interface DriveMapOptions {
   live: { current: DriveTelemetry }
   memory: CameraMemory
   landscape?: { current: boolean }
-  overview?: { current: boolean }
   /** null si desde tan lejos no se sabe. */
   onElevation?: (metres: number | null) => void
   /** El usuario ha movido el mapa o cambiado el zoom: hay que ofrecerle volver. */
   onAwayChange?: (away: boolean) => void
+  onOverviewChange?: (shown: boolean) => void
   /** El coche se ve tan de cerca que se puede ofrecer entrar. */
   onCloseChange?: (close: boolean) => void
 }
@@ -112,13 +116,13 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
 }
 
 /** Un único reloj visual para coche y cámara, independiente de los renders de React. */
-export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange, onCloseChange }: DriveMapOptions): DriveCamera {
+export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, onElevation, onAwayChange, onOverviewChange, onCloseChange }: DriveMapOptions): DriveCamera {
   const { points } = route
   const path = drivePath(route)
   const showTrail = createTrail(map, path)
   const showManeuver = createManeuverPreview(map, route)
   const lane = laneMeasures(points[0].coordinate[1])
-  const routeBox = points.reduce<Box>(([west, south, east, north], { coordinate: [x, y] }) => [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)], [180, 90, -180, -90])
+  const routeBox = boxAround(points.map(({ coordinate }) => coordinate))
   const isDue = createPacer()
   const node = marker.getElement()
   const surface = map.getCanvasContainer()
@@ -154,6 +158,8 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   let maneuverM = Number.POSITIVE_INFINITY
   let away = false
   let offered = false
+  /** Con la ruta recién cambiada hay que saber antes por dónde va el coche. */
+  let mustFrame = memory.overview === true
 
   // Asiento
   let groundM: number | null = null
@@ -182,6 +188,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   const reportAway = () => {
     const next = away || (memory.manualZoom !== null && !landscape?.current)
     onAwayChange?.(next)
+    onOverviewChange?.(memory.overview === true)
   }
   // Siguiendo al coche el zoom lo lleva este bucle: el de MapLibre soltaba el coche y giraba el mapa al volver.
   const setNativeZoom = (enabled: boolean) => {
@@ -196,6 +203,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   }
   const startFollowing = () => {
     memory.follow = true
+    memory.overview = false
     away = false
     setNativeZoom(false)
     blend = { from: currentCamera(), elapsedS: 0 }
@@ -365,7 +373,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   }
 
   const offerSeat = () => {
-    const next = !memory.seat && memory.follow && !overview?.current && map.getZoom() >= SEAT_ZOOM - (offered ? .15 : 0)
+    const next = !memory.seat && memory.follow && map.getZoom() >= SEAT_ZOOM - (offered ? .15 : 0)
     if (next === offered) return
     offered = next
     onCloseChange?.(next)
@@ -380,15 +388,17 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     const pose = live.current
     if (pose === lastPose && !pose.isPlaying && now > busyUntil && !pinch && lastTrailDistance >= 0) return
 
-    if (pose.isPlaying && !memory.playing && !overview?.current) startFollowing()
+    if (pose.isPlaying && !memory.playing) startFollowing()
     memory.playing = pose.isPlaying
     const viewHeading = moveCar(pose, now, dt)
+    if (mustFrame && memory.overview) showRoute()
+    mustFrame = false
 
     const touching = pointers.size > 0 && now - lastPointerAt < 4_000
-    if (!memory.follow && !overview?.current && pose.isPlaying && !touching && pose.speedKph >= RETURN_SPEED_KPH && now - lastPointerAt > RETURN_AFTER_MS) startFollowing()
+    if (!memory.follow && !memory.overview && pose.isPlaying && !touching && pose.speedKph >= RETURN_SPEED_KPH && now - lastPointerAt > RETURN_AFTER_MS) startFollowing()
     // Con un dedo puesto se espera a ver si es un toque o si quiere mover el mapa.
     if (memory.seat) moveSeat(memory.seat, dt)
-    else if (memory.follow && !overview?.current && (!touching || pinch)) moveCamera(pose, viewHeading, dt)
+    else if (memory.follow && (!touching || pinch)) moveCamera(pose, viewHeading, dt)
     offerSeat()
     marker.setLngLat([...shown])
     present()
@@ -458,29 +468,41 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   }
   const wheel = (event: WheelEvent) => {
     if (memory.seat) { event.preventDefault(); return }
-    if (!memory.follow || overview?.current) { lastPointerAt = performance.now(); return }
+    if (!memory.follow) { lastPointerAt = performance.now(); return }
     event.preventDefault()
     const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : 1)
     setManualZoom(zoomGoal - pixels / (event.ctrlKey ? 100 : 300))
   }
   const zoomBy = (levels: number) => {
-    if (memory.follow && !overview?.current) setManualZoom(zoomGoal + levels)
+    if (memory.follow) setManualZoom(zoomGoal + levels)
     else {
       lastPointerAt = performance.now()
       const goal = map.getZoom() + levels
       // En el tope también: pulsar «−» varias veces seguidas cortaba el centrado a medias.
-      if (!overview?.current && goal <= farthest().zoom + .05) showEverything()
+      if (goal <= farthest().zoom + .05) showEverything()
       else map.easeTo({ zoom: Math.min(MAX_ZOOM, goal), duration: 250, essential: true })
     }
   }
-  const showEverything = () => {
-    const far = farthest()
-    map.easeTo({ center: [...far.center], zoom: far.zoom, bearing: 0, pitch: 0, padding: { top: 0, right: 0, bottom: 0, left: 0 }, duration: 500, essential: true })
+  const showFlat = ({ center, zoom: level }: FarView, duration: number) => {
+    map.easeTo({ center: [...center], zoom: level, bearing: 0, pitch: 0, padding: { top: 0, right: 0, bottom: 0, left: 0 }, duration, essential: true })
+  }
+  const showEverything = () => showFlat(farthest(), 500)
+  const showRoute = () => {
+    release()
+    memory.overview = true
+    memory.manualZoom = null
+    away = true
+    const { clientWidth, clientHeight } = map.getContainer()
+    const left = points.filter(({ distanceM }) => distanceM >= (shownM ?? live.current.distanceM))
+    // El coche puede ir fuera de la ruta, así que entra aparte.
+    showFlat(routeView(boxAround([shown, points[points.length - 1].coordinate, ...left.map(({ coordinate }) => coordinate)]), clientWidth, clientHeight), 1_000)
+    keepMoving()
+    reportAway()
   }
   // Con el mapa suelto el zoom lo lleva MapLibre, que lo dejaba girado con el rumbo que llevaba el coche.
   const straighten = () => {
     // Si mientras tanto ha empezado otro zoom, ya se enderezará cuando acabe ese.
-    if (memory.follow || overview?.current || map.isZooming()) return
+    if (memory.follow || map.isZooming()) return
     const reached = map.getZoom()
     // Estos giros no cambian el zoom (salvo si se ha pasado del tope), así que no se llaman a sí mismos.
     if (reached <= farthest().zoom + .05) showEverything()
@@ -516,6 +538,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
       startFollowing()
     },
     release: () => { release(); away = false; memory.manualZoom = null; reportAway() },
+    showRoute,
     sit: (view) => {
       const leaving = memory.seat && !view
       if (!memory.seat) groundM = null

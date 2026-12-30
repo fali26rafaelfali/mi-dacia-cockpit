@@ -62,16 +62,17 @@ function setup() {
   const live = { current: pose(route, 100, { isPlaying: false, speedKph: 0 }) }
   const onAwayChange = vi.fn()
   const onCloseChange = vi.fn()
+  const onOverviewChange = vi.fn()
   const car = document.createElement('div')
   const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number, eyePx: number) => void>() }
   const ground = document.createElement('div')
-  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange, onCloseChange })
+  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange, onOverviewChange, onCloseChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]
   const pointer = (type: string, pointerId: number, clientX: number, isPrimary = pointerId === 1) => {
     surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
   }
   document.body.append(surface)
-  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, getSource, events, onAwayChange, onCloseChange, start, carAt, pointer }
+  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, getSource, events, onAwayChange, onOverviewChange, onCloseChange, start, carAt, pointer }
 }
 
 function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
@@ -428,6 +429,58 @@ test('con el mapa suelto, al alejarlo se endereza solo', () => {
   run(FRAME_MS)
   expect(scene.map.easeTo).not.toHaveBeenCalled()
   camera.stop()
+})
+
+test('Ver ruta enseña lo que queda hasta el destino y se queda ahí hasta que se pide volver', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 700)
+  camera.showRoute()
+  const framed = () => scene.map.easeTo.mock.lastCall as unknown as [{ center: Coordinate; zoom: number; bearing: number; pitch: number }]
+  const [{ center, bearing, pitch }] = framed()
+  // Va por la calle del este: la del norte ya la ha hecho y no hace falta verla.
+  expect(center[0]).toBeGreaterThan(scene.carAt()[0])
+  expect({ bearing, pitch }).toEqual({ bearing: 0, pitch: 0 })
+  expect(scene.onOverviewChange).toHaveBeenLastCalledWith(true)
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(true)
+  // Conduciendo no se vuelve solo al coche, ni aunque se mueva el mapa para mirar algo.
+  const jumps = scene.map.jumpTo.mock.calls.length
+  drive(scene, 8, 755)
+  scene.pointer('pointerdown', 1, 100)
+  scene.events.get('dragstart')!()
+  scene.pointer('pointerup', 1, 160)
+  drive(scene, 14, 866)
+  expect(scene.map.jumpTo).toHaveBeenCalledTimes(jumps)
+  camera.follow(null)
+  drive(scene, 3, 1060)
+  expect(distanceBetween(scene.view.center, scene.carAt())).toBeLessThan(.01)
+  expect(scene.onOverviewChange).toHaveBeenLastCalledWith(false)
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(false)
+  camera.stop()
+})
+
+test('si se recalcula mirando la ruta entera, se ve entera la nueva; al arrancar se vuelve al coche', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 100)
+  camera.showRoute()
+  camera.stop()
+  scene.map.easeTo.mockClear()
+  const longer = buildDriveRoute([moveCoordinate(START, 0, 100), moveCoordinate(START, 0, 9_000)], 'osrm')
+  const next = scene.start(longer)
+  // Hasta el primer fotograma no se sabe por dónde de la ruta nueva va el coche.
+  expect(scene.map.easeTo).not.toHaveBeenCalled()
+  scene.live.current = pose(longer, 60)
+  run(FRAME_MS)
+  const [{ center }] = scene.map.easeTo.mock.lastCall as unknown as [{ center: Coordinate }]
+  expect(distanceBetween(START, center)).toBeGreaterThan(3_000)
+  scene.live.current = pose(longer, 60, { isPlaying: false, speedKph: 0 })
+  run(500)
+  expect(scene.memory.overview).toBe(true)
+  scene.live.current = pose(longer, 60)
+  run(2_000)
+  expect(scene.memory).toMatchObject({ overview: false, follow: true })
+  next.stop()
 })
 
 test('desde lejos no se inventa la altitud', () => {

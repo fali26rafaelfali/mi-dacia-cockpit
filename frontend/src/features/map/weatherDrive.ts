@@ -37,11 +37,9 @@ const wetGround = ({ rainMm, beforeMm, snow }: LocalWeather) => {
   return snow ? 0 : Math.max(puddles(rainMm), .6 * puddles(beforeMm))
 }
 
-export function followWeather({ map, live, isAway, onChange }: {
+export function followWeather({ map, live, onChange }: {
   map: MapLibreMap
   live: { current: DriveTelemetry }
-  /** Se está mirando otra cosa y no hay paisaje que cambiar. */
-  isAway: () => boolean
   onChange: (shown: ShownWeather) => void
 }) {
   let route: DriveRoute | null = null
@@ -96,7 +94,7 @@ export function followWeather({ map, live, isAway, onChange }: {
   }
 
   const update = () => {
-    if (!route || isAway()) return
+    if (!route) return
     const { coordinate, distanceM, isPlaying } = live.current
     const nowS = Date.now() / 1000
     if (isPlaying && nowS >= askAgainS) void load()

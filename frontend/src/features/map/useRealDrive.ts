@@ -14,6 +14,10 @@ import { chooseHeading, projectOnRoute, type CarHeading } from './vehicleMotion'
 const SAVE_EVERY_MS = 10_000
 /** Al volver a circular tras este tiempo parado empieza otro viaje. */
 const NEW_TRIP_AFTER_MS = 4 * 3_600_000
+/** Metros desandando la ruta para darse por equivocado. Dar otra vuelta a una rotonda no llega. */
+const WRONG_WAY_M = 60
+/** Más despacio, el rumbo del GPS no es de fiar para pedir una ruta. */
+const COURSE_SPEED_KPH = 10
 
 interface UseRealDriveOptions {
   route: DriveRoute
@@ -36,6 +40,8 @@ export interface RealDriveController extends DemoDriveController {
   altitudeM: number | null
   offRoute: boolean
   gpsCoordinate: readonly [number, number] | null
+  /** Hacia dónde iba la última vez que el GPS lo supo de verdad. */
+  courseDeg: number | null
   offRouteDurationS: number
   offRouteSinceMs: number | null
   lastFix: KnownPosition | null
@@ -56,6 +62,9 @@ interface RealState extends CarHeading {
   maxSpeedKph: number
   lastFixAt: number | null
   offRouteSince: number | null
+  /** Metros seguidos volviendo por donde vino, en contra de la ruta. */
+  backM: number
+  courseDeg: number | null
 }
 
 const initialState = (): RealState => ({
@@ -74,6 +83,8 @@ const initialState = (): RealState => ({
   maxSpeedKph: 0,
   lastFixAt: null,
   offRouteSince: null,
+  backM: 0,
+  courseDeg: null,
 })
 
 function telemetryFrom(route: DriveRoute, state: RealState): DriveTelemetry {
@@ -131,7 +142,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     // Lo que ocurra en pausa no cuenta para el viaje.
     previousRawRef.current = null
     tripAnchorRef.current = null
-    publish({ ...stateRef.current, playing: false, speedKph: 0 })
+    publish({ ...stateRef.current, playing: false, speedKph: 0, courseDeg: null })
   }, [publish])
 
   const startNewTrip = useCallback(() => {
@@ -162,7 +173,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     if (enabled && playing && coordinate) {
       // Al recalcular en marcha se sigue desde donde está el coche, sin esperar al próximo dato del GPS.
       const place = placeOnRoute(route, coordinate, current.accuracyM ?? 0, 0)
-      publish({ ...current, ...place, offRouteSince: place.offRoute ? Date.now() : null })
+      publish({ ...current, ...place, backM: 0, offRouteSince: place.offRoute ? Date.now() : null })
       return
     }
     publish({ ...initialState(), playing: enabled && playing, tripM, elapsedS, maxSpeedKph })
@@ -207,10 +218,15 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       const lastPoint = trackRef.current.at(-1)?.at(-1)
       const isNewTrip = lastPoint !== undefined && position.timestamp - lastPoint[2] > NEW_TRIP_AFTER_MS && startNewTrip()
       const current = stateRef.current
-      const { distanceM, offRoute } = placeOnRoute(route, coordinate, accuracyM, current.distanceM + speedKph / 3.6 * deltaS)
+      const movedM = speedKph / 3.6 * deltaS
+      const { distanceM, offRoute: isFar } = placeOnRoute(route, coordinate, accuracyM, current.distanceM + movedM)
       // Hay tablets que no dan el rumbo: se saca de los dos últimos puntos si se ha movido lo bastante.
       const course = previous && distanceBetween(previous.coordinate, coordinate) > 5 ? bearingBetween(previous.coordinate, coordinate) : null
       const gpsDeg = position.coords.heading == null || Number.isNaN(position.coords.heading) ? course : position.coords.heading
+      const heading = chooseHeading({ points: route.points, distanceM, gpsDeg, offRoute: isFar, speedKph, previous: current })
+      // Por la misma calle pero al revés no se aleja de la ruta: sin esto no se recalculaba nunca.
+      const backM = heading.againstRoute ? current.backM + Math.min(movedM * 1.5, Math.max(0, current.distanceM - distanceM)) : 0
+      const offRoute = isFar || backM > WRONG_WAY_M
       const now = Date.now()
       const trip = advanceTrip(tripAnchorRef.current, { coordinate, timestamp: position.timestamp, accuracyM, speedMps: position.coords.speed })
       recordTrack(trackRef.current, tripAnchorRef.current, trip)
@@ -221,7 +237,9 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
         distanceM,
         speedKph,
         maxSpeedKph: Math.max(current.maxSpeedKph, speedKph),
-        ...chooseHeading({ points: route.points, distanceM, gpsDeg, offRoute, speedKph, previous: current }),
+        ...heading,
+        backM,
+        courseDeg: gpsDeg !== null && speedKph >= COURSE_SPEED_KPH ? gpsDeg : current.courseDeg,
         accuracyM,
         altitudeM: position.coords.altitude,
         offRoute,
@@ -266,6 +284,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     altitudeM: status.altitudeM,
     offRoute: status.offRoute,
     gpsCoordinate: status.coordinate,
+    courseDeg: status.courseDeg,
     offRouteDurationS: status.offRouteSince ? (Date.now() - status.offRouteSince) / 1000 : 0,
     offRouteSinceMs: status.offRouteSince,
     lastFix: status.coordinate && status.lastFixAt !== null

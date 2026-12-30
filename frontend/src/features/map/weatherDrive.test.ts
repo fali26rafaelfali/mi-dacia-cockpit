@@ -33,20 +33,18 @@ const service = vi.fn(async (input: URL | string) => {
 })
 const offline = vi.fn(async () => { throw new TypeError('sin red') })
 
-let away = false
 let shown: ShownWeather[] = []
 let live: { current: DriveTelemetry }
 let following: ReturnType<typeof followWeather> | null = null
 
 const drive = (km: number, isPlaying = true) => { live.current = { ...live.current, coordinate: placeAt(km), distanceM: km * 1_000, isPlaying } }
-const follow = () => following = followWeather({ map: {} as MapLibreMap, live, isAway: () => away, onChange: (next) => shown.push(next) })
+const follow = () => following = followWeather({ map: {} as MapLibreMap, live, onChange: (next) => shown.push(next) })
 const rain = () => vi.mocked(setRain).mock.lastCall?.[1] as Weather
 
 beforeEach(() => {
   vi.useFakeTimers({ now: START * 1_000 })
   vi.stubGlobal('fetch', service)
   vi.clearAllMocks()
-  away = false
   shown = []
   live = { current: { coordinate: placeAt(0), distanceM: 0, isPlaying: false } as DriveTelemetry }
 })
@@ -137,13 +135,9 @@ test('sin cobertura a mitad de viaje sigue con la previsión que tenía', async 
   expect(shown.at(-1)).toMatchObject({ weather: { label: 'Lluvia fuerte' }, failed: false })
 })
 
-test('mirando otra cosa no se toca el paisaje, y al parar no queda nada en marcha', async () => {
-  away = true
+test('al parar no queda nada en marcha', async () => {
   const weather = follow()
   weather.setRoute(road(20))
-  await vi.advanceTimersByTimeAsync(2_000)
-  expect(setRain).not.toHaveBeenCalled()
-  away = false
   await vi.advanceTimersByTimeAsync(600)
   expect(setRain).toHaveBeenCalled()
   weather.stop()

@@ -22,8 +22,6 @@ export interface Business {
 export interface BusinessSigns {
   setRoute(route: DriveRoute): void
   setNight(night: boolean): void
-  /** Vista global: sin carteles. */
-  setHidden(hidden: boolean): void
   /** Desde dentro del coche van en la acera, a la altura de las fachadas. */
   setInside(inside: boolean): void
   /** El que tiene la tarjeta abierta se marca y no se quita. */
@@ -178,7 +176,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
 
   let route: DriveRoute | null = null
   let night = false
-  let hidden = false
+  let stopped = false
   let seated = false
   let selected: number | null = null
 
@@ -230,7 +228,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     const container = map.getContainer()
     const origin = container.getBoundingClientRect()
     const stage = container.closest('.cockpit-center-stage') ?? container.parentElement
-    covered = [...stage?.querySelectorAll('.cockpit-turn,.cockpit-map-tools,.cockpit-map-actions>button,.cockpit-map-place>span,.cockpit-eta,.cockpit-global-panel,.cockpit-seat-actions') ?? []].flatMap((element) => {
+    covered = [...stage?.querySelectorAll('.cockpit-turn,.cockpit-map-tools,.cockpit-map-actions>button,.cockpit-map-place>span,.cockpit-eta,.cockpit-seat-actions') ?? []].flatMap((element) => {
       const { left, top, right, bottom } = element.getBoundingClientRect()
       return right > left ? [{ left: left - origin.left, top: top - origin.top, right: right - origin.left, bottom: bottom - origin.top }] : []
     })
@@ -416,7 +414,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     if (!plates.length) return
     for (let step = 1; step <= FADE_STEPS; step += 1) {
       window.setTimeout(() => {
-        if (hidden || !map.getSource(SOURCE)) return
+        if (stopped || !map.getSource(SOURCE)) return
         for (const { id } of plates) {
           if (step < FADE_STEPS) map.setFeatureState({ source: SOURCE, id }, { shown: 1 - step / FADE_STEPS })
           else fading.delete(id)
@@ -444,7 +442,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     timer = 0
     const now = performance.now()
     lookedAt = now
-    if (hidden || !map.getSource(SOURCE)) return
+    if (stopped || !map.getSource(SOURCE)) return
     const zoom = map.getZoom()
     const driving = following()
     if (!seated && !lowestTier(zoom, driving)) {
@@ -482,7 +480,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
   }
 
   const schedule = () => {
-    if (timer || hidden) return
+    if (timer || stopped) return
     timer = window.setTimeout(() => {
       try { look() } catch (error) { console.warn('[Negocios]', error) }
     }, Math.max(0, lookedAt + LOOK_EVERY_MS - performance.now()))
@@ -512,7 +510,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     }
     return best && { id: best.business.id, name: best.business.name, kind: best.business.kind, coordinate: best.business.coordinate }
   }
-  const click = (event: MapMouseEvent) => onPick(hidden ? null : pick(event))
+  const click = (event: MapMouseEvent) => onPick(pick(event))
   /** La tarjeta gráfica ha perdido las imágenes y los datos: se vuelven a poner. */
   const restore = () => { drawn.clear(); schedule() }
   const hover = (event: MapMouseEvent) => { map.getCanvas().style.cursor = placed.length && pick(event) ? 'pointer' : '' }
@@ -533,12 +531,6 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
       schedule()
     },
     setNight: (next) => { if (night !== next) { night = next; schedule() } },
-    setHidden: (next) => {
-      if (hidden === next) return
-      hidden = next
-      if (next) clear()
-      else schedule()
-    },
     setInside: (next) => {
       if (seated === next) return
       seated = next
@@ -550,7 +542,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     stop: () => {
       window.clearTimeout(timer)
       window.clearTimeout(restTimer)
-      hidden = true
+      stopped = true
       map.off('move', schedule)
       map.off('resize', schedule)
       map.off('sourcedata', dataArrived)

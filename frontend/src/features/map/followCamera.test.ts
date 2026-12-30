@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { autoZoom, blendCamera, CAR_FRAMES, carOnScreen, pitchForZoom, type CameraPose } from './followCamera'
+import { autoZoom, blendCamera, CAR_FRAMES, carOnScreen, COVERED, farCenter, farthestView, pitchForZoom, type CameraPose } from './followCamera'
 import { angleBetween } from './vehicleMotion'
 
 test('a más velocidad se ve más lejos y al llegar a un giro se acerca', () => {
@@ -75,4 +75,32 @@ test('con el mapa muy tumbado el coche no se estira: se queda en una inclinació
   expect(carOnScreen(20, 72).pitchDeg).toBeLessThan(70)
   expect(carOnScreen(20, 72).leanDeg).toBeGreaterThan(3)
   expect(carOnScreen(0, 72).leanDeg).toBe(0)
+})
+
+test('de lejos cabe España entera y centrada en lo que dejan libre los botones, y el coche nunca se sale', () => {
+  const car = [-5.35, 36.17] as const
+  for (const [width, height] of [[590, 650], [1100, 550], [980, 420]]) {
+    const far = farthestView([-5.4, 36.1, -5.3, 36.2], car, width, height)
+    const world = ([longitude, latitude]: readonly [number, number]) => [(longitude + 180) / 360, (1 - Math.asinh(Math.tan(latitude * Math.PI / 180)) / Math.PI) / 2]
+    const onScreen = (place: readonly [number, number], zoom: number) => world(place).map((value, axis) => [width, height][axis] / 2 + (value - world(farCenter(car, zoom, far))[axis]) * 512 * 2 ** zoom)
+    const [[left, bottom], [right, top]] = [onScreen([-9.4, 35.95], far.zoom), onScreen([4.4, 43.85], far.zoom)]
+    expect(left).toBeGreaterThan(COVERED.left - 1)
+    expect(top).toBeGreaterThan(COVERED.top - 1)
+    expect(right).toBeLessThan(width - COVERED.right + 1)
+    expect(bottom).toBeLessThan(height - COVERED.bottom + 1)
+    expect((left + right) / 2).toBeCloseTo((COVERED.left + width - COVERED.right) / 2, 0)
+    for (let zoom = far.zoom; zoom < far.zoom + 4; zoom += .1) {
+      const [x, y] = onScreen(car, zoom)
+      expect(x).toBeGreaterThan(20)
+      expect(y).toBeLessThan(height - 80)
+    }
+    expect(farCenter(car, far.zoom + 2, far)).toBe(car)
+  }
+})
+
+test('si la ruta sale de España también cabe entera', () => {
+  const home = farthestView([-5.4, 36.1, -5.3, 36.2], [-5.35, 36.17], 800, 600)
+  const paris = farthestView([-5.4, 36.1, 2.35, 48.86], [-5.35, 36.17], 800, 600)
+  expect(paris.zoom).toBeLessThan(home.zoom)
+  expect(paris.center[1]).toBeGreaterThan(home.center[1])
 })

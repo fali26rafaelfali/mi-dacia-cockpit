@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { animateDriveMap, type CameraMemory } from './animateDriveMap'
+import { pitchForZoom } from './followCamera'
 import { bearingBetween, buildDriveRoute, distanceBetween } from './route'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
@@ -49,7 +50,7 @@ function setup() {
     getCanvasContainer: () => surface, getContainer: () => container,
     getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding,
     getSource: () => ({ setData }), scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
-    jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(),
+    jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(), isZooming: vi.fn(() => false),
   }
   const node = document.createElement('div')
   const marker = { getElement: () => node, setLngLat: vi.fn<(coordinate: Coordinate) => void>() }
@@ -341,4 +342,88 @@ test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y desca
   expect(scene.marker.setLngLat).toHaveBeenCalledTimes(idle)
   camera.stop()
   expect(frames.size).toBe(0)
+})
+
+test('al alejar del todo el mapa se pone derecho y se ve España centrada; Centrar vuelve a la calle', () => {
+  const scene = setup()
+  const camera = scene.start()
+  // Por la calle que va al este el mapa va girado 90°.
+  drive(scene, 4, 800)
+  expect(scene.view.bearing).toBeCloseTo(90, 0)
+  camera.zoomBy(-30)
+  drive(scene, 3, 856)
+  expect(Math.abs(angleBetween(0, scene.view.bearing))).toBeLessThan(.5)
+  expect(scene.view.pitch).toBe(0)
+  expect(scene.view.padding.top).toBe(0)
+  expect(scene.view.zoom).toBeGreaterThan(4)
+  expect(scene.view.zoom).toBeLessThan(5.5)
+  expect(scene.view.center[0]).toBeCloseTo(-2, 0)
+  expect(scene.view.center[1]).toBeGreaterThan(38.5)
+  camera.follow(null)
+  drive(scene, 4, 898)
+  expect(scene.view.bearing).toBeCloseTo(90, 0)
+  expect(distanceBetween(scene.view.center, scene.carAt())).toBeLessThan(.01)
+  camera.stop()
+})
+
+test('con el coche parado también acaba derecho del todo', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 800)
+  scene.live.current = { ...scene.live.current, isPlaying: false, speedKph: 0 }
+  run(3_000)
+  camera.zoomBy(-7)
+  run(4_000)
+  expect(Math.abs(angleBetween(0, scene.view.bearing))).toBeLessThan(.5)
+  camera.stop()
+})
+
+test('con el mapa suelto, al alejarlo se endereza solo', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 2, 800)
+  scene.events.get('dragstart')!()
+  Object.assign(scene.view, { zoom: 11, bearing: 90 })
+  scene.events.get('zoomend')!()
+  run(FRAME_MS)
+  expect(scene.map.easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ bearing: 0 }))
+  // Ya derecho pero tumbado: al seguir alejando también se aplana.
+  Object.assign(scene.view, { zoom: 9, bearing: 0, pitch: 32 })
+  scene.events.get('zoomend')!()
+  run(FRAME_MS)
+  expect(scene.map.easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ bearing: 0, pitch: pitchForZoom(9) }))
+  // En el tope, España entera y centrada aunque se hubiera arrastrado a otro lado.
+  Object.assign(scene.view, { zoom: 3, bearing: 0, pitch: 32 })
+  scene.events.get('zoomend')!()
+  run(FRAME_MS)
+  const [{ center, pitch }] = scene.map.easeTo.mock.lastCall as unknown as [{ center: [number, number]; pitch: number }]
+  expect(pitch).toBe(0)
+  expect(center[1]).toBeGreaterThan(38.5)
+  camera.zoomBy(-1)
+  expect(scene.map.easeTo).toHaveBeenLastCalledWith(expect.objectContaining({ center, pitch: 0 }))
+  scene.map.easeTo.mockClear()
+  // El final de un zoom que otro ha cortado no puede arrancar un tercero.
+  scene.map.isZooming.mockReturnValueOnce(true)
+  scene.events.get('zoomend')!()
+  expect(scene.map.easeTo).not.toHaveBeenCalled()
+  run(FRAME_MS)
+  expect(scene.map.easeTo).not.toHaveBeenCalled()
+  Object.assign(scene.view, { zoom: 16, bearing: 90, pitch: 56 })
+  scene.events.get('zoomend')!()
+  run(FRAME_MS)
+  expect(scene.map.easeTo).not.toHaveBeenCalled()
+  camera.stop()
+})
+
+test('desde lejos no se inventa la altitud', () => {
+  const scene = setup()
+  const onElevation = vi.fn()
+  const camera = animateDriveMap({ map: Object.assign(scene.map, { queryTerrainElevation: () => scene.view.zoom < 11 ? -230 : 9 }) as unknown as MapLibreMap, marker: scene.marker, car: scene.car, carCanvas: scene.carCanvas, ground: scene.ground, pinCar: document.createElement('img'), route, live: scene.live, memory: scene.memory, onElevation })
+  drive(scene, 3, 100)
+  expect(onElevation).toHaveBeenLastCalledWith(9)
+  camera.zoomBy(-30)
+  drive(scene, 3, 142)
+  expect(onElevation).toHaveBeenLastCalledWith(null)
+  expect(onElevation).not.toHaveBeenCalledWith(-230)
+  camera.stop()
 })

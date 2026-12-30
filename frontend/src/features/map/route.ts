@@ -13,6 +13,18 @@ import type {
 
 const EARTH_RADIUS_M = 6_371_000
 const MAX_SAMPLE_GAP_M = 18
+/** Más lejos que esto del destino, la ruta no llega: suele haber mar por medio. */
+const MAX_LAST_GAP_M = 2_000
+
+/** No se puede llegar por carretera. Para Ceuta el servidor daba por buena una ruta que acababa en la costa de Tarifa. */
+export class NoRoadError extends Error {
+  /** A cuánto del destino se quedaría, si se sabe. */
+  readonly gapM: number | null
+  constructor(gapM: number | null) {
+    super('No hay carretera hasta el destino')
+    this.gapM = gapM
+  }
+}
 
 const toRadians = (degrees: number) => (degrees * Math.PI) / 180
 const toDegrees = (radians: number) => (radians * 180) / Math.PI
@@ -261,6 +273,14 @@ function extractCoordinates(payload: unknown): Coordinate[] | null {
   return coordinates.map(([longitude, latitude]) => [longitude, latitude])
 }
 
+/** Lo que falta desde donde acaba la ruta hasta el destino pedido. */
+function extractLastGap(payload: unknown): number {
+  const waypoints: unknown = typeof payload === 'object' && payload !== null ? Reflect.get(payload, 'waypoints') : null
+  const last: unknown = Array.isArray(waypoints) ? waypoints.at(-1) : null
+  const gapM: unknown = typeof last === 'object' && last !== null ? Reflect.get(last, 'distance') : 0
+  return typeof gapM === 'number' ? gapM : 0
+}
+
 function extractRoadSteps(payload: unknown): RoadStep[] {
   if (typeof payload !== 'object' || payload === null) return []
   const routes = Reflect.get(payload, 'routes')
@@ -312,8 +332,11 @@ export async function fetchDemoRoute(
   signal?.addEventListener('abort', forwardAbort, { once: true })
   try {
     const response = await fetch(url, { signal: requestController.signal })
+    if (response.status === 400 && (await response.clone().json().catch(() => null) as { code?: string } | null)?.code === 'NoRoute') throw new NoRoadError(null)
     if (!response.ok) throw new Error(`OSRM respondió ${response.status}`)
     const payload: unknown = await response.json()
+    const gapM = extractLastGap(payload)
+    if (gapM > MAX_LAST_GAP_M) throw new NoRoadError(gapM)
     const routeCoordinates = extractCoordinates(payload)
     if (!routeCoordinates || routeCoordinates.length < 2) {
       throw new Error('OSRM devolvió una geometría vacía')

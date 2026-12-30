@@ -11,6 +11,8 @@ export interface CameraPose {
 }
 
 const clamp = (value: number, minimum: number, maximum: number) => Math.min(maximum, Math.max(minimum, value))
+const radians = (degrees: number) => degrees * Math.PI / 180
+const degrees = (angle: number) => angle * 180 / Math.PI
 
 function interpolate(stops: readonly (readonly [number, number])[], value: number): number {
   const next = stops.findIndex(([stop]) => value <= stop)
@@ -28,8 +30,47 @@ export function autoZoom(speedKph: number, maneuverM: number): number {
   return Math.min(19.5, base + .5 * clamp(1 - maneuverM / reachM, 0, 1))
 }
 
-/** Continua, sin escalones: acercar o alejar el mapa no puede dar tirones de inclinación. */
-export const pitchForZoom = (zoom: number) => interpolate([[11, 25], [14, 45], [16.5, 56], [18, 58]], zoom)
+/** Continua, sin escalones: acercar o alejar el mapa no puede dar tirones de inclinación. De lejos, plano. */
+export const pitchForZoom = (zoom: number) => interpolate([[8, 0], [11, 25], [14, 45], [16.5, 56], [18, 58]], zoom)
+/** En Paisaje se ve el horizonte, pero al alejarse también acaba plano. */
+export const landscapePitch = (zoom: number) => interpolate([[8, 0], [11, 30], [14, 72]], zoom)
+
+/** De lejos ya no manda la calle: el mapa se pone derecho, con el norte arriba. Con margen, para que no dude. */
+export const northUp = (zoom: number, was: boolean) => zoom < (was ? 13.2 : 12.6)
+
+/** Lo que tapan del mapa el cartel de giro, los botones y las etiquetas, en píxeles. */
+export const COVERED = { top: 110, right: 90, bottom: 150, left: 50 }
+/** Oeste, sur, este y norte. */
+export type Box = readonly [number, number, number, number]
+/** Península y Baleares. */
+const SPAIN: Box = [-9.4, 35.95, 4.4, 43.85]
+const WORLD_PX = 512
+/** Niveles de zoom en los que el centro pasa del coche a España entera. */
+const FAR_LEVELS = 2
+
+const toWorld = ([longitude, latitude]: Coordinate): [number, number] => [(longitude + 180) / 360, (1 - Math.log(Math.tan(Math.PI / 4 + radians(latitude) / 2)) / Math.PI) / 2]
+const fromWorld = ([x, y]: [number, number]): Coordinate => [x * 360 - 180, degrees(2 * Math.atan(Math.exp((1 - 2 * y) * Math.PI)) - Math.PI / 2)]
+
+export interface FarView { center: Coordinate; zoom: number }
+
+/** Lo más lejos que se llega al alejar: España entera, y también la ruta y el coche si salen de ella. */
+export function farthestView(route: Box, [longitude, latitude]: Coordinate, width: number, height: number): FarView {
+  const [left, bottom] = toWorld([Math.min(SPAIN[0], route[0], longitude), Math.min(SPAIN[1], route[1], latitude)])
+  const [right, top] = toWorld([Math.max(SPAIN[2], route[2], longitude), Math.max(SPAIN[3], route[3], latitude)])
+  const pixels = Math.min(Math.max(100, width - COVERED.left - COVERED.right) / (right - left), Math.max(100, height - COVERED.top - COVERED.bottom) / (bottom - top))
+  return {
+    zoom: Math.log2(pixels / WORLD_PX),
+    center: fromWorld([(left + right - (COVERED.left - COVERED.right) / pixels) / 2, (top + bottom - (COVERED.top - COVERED.bottom) / pixels) / 2]),
+  }
+}
+
+/** Dónde mira el mapa: al coche y, al alejarse del todo, a España entera. El coche no se sale de la pantalla. */
+export function farCenter(car: Coordinate, zoom: number, far: FarView): Coordinate {
+  const share = clamp(1 - (zoom - far.zoom) / FAR_LEVELS, 0, 1)
+  if (share === 0) return car
+  const [from, to] = [toWorld(car), toWorld(far.center)]
+  return fromWorld([from[0] + (to[0] - from[0]) * share, from[1] + (to[1] - from[1]) * share])
+}
 
 /** Paso suave de una vista a otra que acaba justo en el coche aunque siga moviéndose. */
 export function blendCamera(from: CameraPose, to: CameraPose, progress: number): CameraPose {
@@ -59,8 +100,6 @@ export const CAR_PITCH_DEG = 58
 const MIN_CAR_PITCH_DEG = 35
 const MAX_CAR_PITCH_DEG = 66
 
-const radians = (degrees: number) => degrees * Math.PI / 180
-const degrees = (angle: number) => angle * 180 / Math.PI
 /** Hacia dónde se ve en la pantalla algo que apunta a `facingDeg` sobre el suelo inclinado. */
 const directionOnScreen = (facingDeg: number, pitchDeg: number) => degrees(Math.atan2(Math.sin(radians(facingDeg)), Math.cos(radians(facingDeg)) * Math.cos(radians(pitchDeg))))
 

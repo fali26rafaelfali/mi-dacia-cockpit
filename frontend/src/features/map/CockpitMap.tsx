@@ -9,6 +9,8 @@ import { createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
 import { applyMapWeather, installAdaptiveQuality, loadRealWeather } from './MapEnvironment'
+import { COVERED, pitchForZoom } from './followCamera'
+import { labelInSpanish } from './mapLabels'
 import { distanceBetween } from './route'
 import { installRouteLayers, showRoute } from './routeLayers'
 import { enterGodsEyeView, installGodsEyeLayers, leaveGodsEyeView, loadAircraftNear } from './GodsEyeView'
@@ -30,7 +32,9 @@ function showOverview(map: MapLibreMap, route: DriveRoute) {
   const bounds = new maplibregl.LngLatBounds()
   route.points.forEach((point) => bounds.extend([...point.coordinate]))
   map.setPadding({ top: 0, right: 0, bottom: 0, left: 0 })
-  map.fitBounds(bounds, { padding: { top: 110, right: 90, bottom: 150, left: 50 }, maxZoom: 15.8, pitch: 35, bearing: 0, duration: 0 })
+  const camera = { padding: COVERED, maxZoom: 15.8, bearing: 0 }
+  // Un viaje largo se ve entero desde arriba; tumbado, lo lejano saldría deformado.
+  map.fitBounds(bounds, { ...camera, pitch: Math.min(35, pitchForZoom(map.cameraForBounds(bounds, camera)?.zoom ?? 14)), duration: 0 })
 }
 
 export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { route: DriveRoute; telemetry: DriveTelemetry; liveTelemetry: { current: DriveTelemetry }; municipality?: string | null }) {
@@ -245,6 +249,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
         ])
         map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true)
       }
+      labelInSpanish(map)
       installOsmFurniture(map)
       stopAdaptiveQuality = installAdaptiveQuality(map)
       installRouteLayers(map)
@@ -276,7 +281,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     if (!map || !vehicle) return
     const camera = animateDriveMap({
       map, ...vehicle, route, live: liveTelemetry, memory: memoryRef.current, landscape: landscapeRef, overview: globalViewRef,
-      onElevation: (metres) => setAltitude(Math.round(metres)), onAwayChange: setAway,
+      onElevation: (metres) => setAltitude(metres === null ? null : Math.round(metres)), onAwayChange: setAway,
     })
     cameraRef.current = camera
     return () => {

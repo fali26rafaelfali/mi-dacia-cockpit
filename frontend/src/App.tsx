@@ -38,6 +38,7 @@ import { carriedStage, getGuidancePresentation, getNavigationInstruction, getRem
 import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { rememberDestination } from './features/places/places'
 import { useRouteContext } from './features/map/useRouteContext'
+import { townPhrase, VOICE_TEST } from './features/voice/phrases'
 import { useSpeech } from './hooks/useSpeech'
 import { useSpeedWarning } from './hooks/useSpeedWarning'
 import { useObd } from './hooks/useObd'
@@ -83,9 +84,9 @@ function App() {
   const lastRerouteCoordinateRef = useRef<Coordinate | null>(null)
   const latestGpsCoordinateRef = useRef(real.gpsCoordinate)
   const [clock, setClock] = useState(() => new Date())
-  const { speak: say, stopSpeaking, synthesisSupported: voiceSupported } = useSpeech('es-ES')
   const { voiceEnabled } = settings
-  const speak = useCallback((text: string, interrupt?: boolean) => voiceEnabled && say(text, interrupt), [say, voiceEnabled])
+  const { speak: say, stopSpeaking, synthesisSupported, recordedVoice } = useSpeech('es-ES', settings.recordedVoice)
+  const speak = useCallback((text: string, interrupt?: boolean, recorded?: string) => voiceEnabled && say(text, interrupt, recorded), [say, voiceEnabled])
   const lastGuidanceRef = useRef<SpokenGuidance | null>(null)
   const obd = useObd()
   const wakeLock = useWakeLock(wakeWanted)
@@ -173,7 +174,7 @@ function App() {
     if (carried) spoken.set(maneuverId, carried)
     if (!shouldAnnounceGuidance(spoken.get(maneuverId), voice.stage)) return
     if (voice.stage !== 'now' && now - (lastGuidanceRef.current?.atMs ?? 0) < 8_000) return
-    if (speak(voice.message)) {
+    if (speak(voice.message, true, voice.recorded)) {
       spoken.set(maneuverId, voice.stage)
       lastGuidanceRef.current = { maneuver: navigation.maneuver, stage: voice.stage, atMs: now }
     }
@@ -186,7 +187,7 @@ function App() {
   useEffect(() => {
     const locality = (routeContext.municipality ?? '').trim()
     if (!drive.telemetry.isPlaying || !locality || navigation.distanceM <= Math.max(350, speed / 3.6 * 25) || Date.now() - (lastGuidanceRef.current?.atMs ?? 0) < 12_000 || spokenMunicipalityRef.current === locality) return
-    if (speak(`Circulas por ${locality}`, false)) spokenMunicipalityRef.current = locality
+    if (speak(townPhrase(locality), false)) spokenMunicipalityRef.current = locality
   }, [drive.telemetry.isPlaying, navigation.distanceM, routeContext.municipality, speed, speak])
 
   useEffect(() => {
@@ -445,7 +446,7 @@ function App() {
       {dialog === 'refuels' && <RefuelsDialog fuel={settings.fuelType} onChange={setRefuels} onClose={closeDialog} />}
       {dialog === 'maintenance' && <MaintenanceDialog refuels={refuels} onChange={setMaintenance} onClose={closeDialog} />}
       {dialog === 'faults' && <FaultCodesDialog onClose={closeDialog} />}
-      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} voiceSupported={voiceSupported} onTestVoice={() => { say('La voz funciona. Así sonarán las indicaciones.') }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} onClose={closeDialog} />}
+      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} voiceSupported={synthesisSupported || recordedVoice !== null} recordedVoice={recordedVoice} onTestVoice={() => { say(VOICE_TEST) }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} onClose={closeDialog} />}
       {dialog === 'backup' && <BackupDialog onSave={exportBackup} onRestore={() => setDialog('restore')} onClose={closeDialog} />}
       {dialog === 'restore' && <RestoreDialog onRestored={reloadSaved} onClose={closeDialog} />}
       {dialog === 'sos' && <EmergencyDialog lastKnown={real.lastFix} onClose={closeDialog} />}

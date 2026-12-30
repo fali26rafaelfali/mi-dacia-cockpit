@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { loadRecordedVoice, type RecordedVoice } from '../features/voice/recordedVoice'
 
 interface SpeechRecognitionEventLike extends Event {
   results: ArrayLike<{ 0: { transcript: string; confidence: number } }>
@@ -33,7 +34,10 @@ export function selectNavigationVoice(voices: SpeechSynthesisVoice[], language: 
     })[0]
 }
 
-export function useSpeech(language = 'es-ES') {
+/** Con `useRecorded` habla la voz grabada, y la de la tablet solo dice lo que no esté grabado. */
+export function useSpeech(language = 'es-ES', useRecorded = true) {
+  const [recordedVoice, setRecordedVoice] = useState<RecordedVoice | null>(null)
+  const playing = useRef<HTMLAudioElement | null>(null)
   const recognition = useRef<SpeechRecognitionLike | null>(null)
   const [listening, setListening] = useState(false)
   const [transcript, setTranscript] = useState('')
@@ -70,16 +74,21 @@ export function useSpeech(language = 'es-ES') {
     return true
   }, [Recognition, language])
 
+  useEffect(() => {
+    const controller = new AbortController()
+    void loadRecordedVoice(controller.signal).then((voice) => { if (voice && !controller.signal.aborted) setRecordedVoice(voice) })
+    return () => controller.abort()
+  }, [])
+
   const stopSpeaking = useCallback(() => {
+    playing.current?.pause()
+    playing.current = null
     if (synthesisSupported) window.speechSynthesis.cancel()
   }, [synthesisSupported])
 
-  const speak = useCallback(
-    (text: string, interrupt = true) => {
+  const synthesize = useCallback(
+    (text: string) => {
       if (!synthesisSupported) return false
-      // Los anuncios secundarios se descartan si hay una maniobra hablando.
-      if (!interrupt && (window.speechSynthesis.speaking || window.speechSynthesis.pending)) return false
-      if (interrupt) window.speechSynthesis.cancel()
       const utterance = new SpeechSynthesisUtterance(text)
       const voice = selectNavigationVoice(window.speechSynthesis.getVoices(), language)
       if (voice) utterance.voice = voice
@@ -93,13 +102,36 @@ export function useSpeech(language = 'es-ES') {
     [language, synthesisSupported],
   )
 
+  const speak = useCallback(
+    (text: string, interrupt = true, recorded = text) => {
+      // Los anuncios secundarios se descartan si hay una maniobra hablando.
+      if (!interrupt && (playing.current || (synthesisSupported && (window.speechSynthesis.speaking || window.speechSynthesis.pending)))) return false
+      if (interrupt) stopSpeaking()
+      const clip = useRecorded ? recordedVoice?.clip(recorded) : null
+      if (!clip) return synthesize(text)
+      const audio = new Audio(URL.createObjectURL(clip))
+      playing.current = audio
+      const finish = (failed: boolean) => {
+        URL.revokeObjectURL(audio.src)
+        if (playing.current !== audio) return
+        playing.current = null
+        if (failed) synthesize(text)
+      }
+      audio.onended = () => finish(false)
+      audio.onerror = () => finish(true)
+      audio.play().catch(() => finish(true))
+      return true
+    },
+    [recordedVoice, stopSpeaking, synthesisSupported, synthesize, useRecorded],
+  )
+
   useEffect(
     () => () => {
       recognition.current?.abort()
       recognition.current = null
-      if (synthesisSupported) window.speechSynthesis.cancel()
+      stopSpeaking()
     },
-    [synthesisSupported],
+    [stopSpeaking],
   )
 
   return {
@@ -112,5 +144,6 @@ export function useSpeech(language = 'es-ES') {
     stopListening,
     stopSpeaking,
     speak,
+    recordedVoice,
   }
 }

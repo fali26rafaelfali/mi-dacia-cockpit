@@ -61,3 +61,74 @@ test('si la calle no tiene ese portal busca la calle, y no pregunta dos veces lo
   await searchPlaces('avenida inventada 20, estepona', LA_LINEA, signal)
   expect(asked).toHaveLength(2)
 })
+
+test('sale lo que se ha pedido, no lo primero que pille más cerca', () => {
+  const airport = { category: 'aeroway', type: 'aerodrome', addresstype: 'aeroway' }
+  const found = parseSearch([
+    result({ ...airport, name: 'Aeródromo de Ronda', lat: '36.6', address: { town: 'Ronda', province: 'Málaga' } }),
+    result({ ...airport, name: 'Aeropuerto de Málaga - Costa del Sol', lat: '36.9', address: { city: 'Málaga', province: 'Málaga' } }),
+  ], LA_LINEA, 'aeropuerto de malaga')
+  expect(found[0].label).toBe('Aeropuerto de Málaga - Costa del Sol')
+})
+
+test('una calle partida en trozos sale una vez, y dos tiendas del mismo nombre salen las dos', () => {
+  const street = { category: 'highway', type: 'residential', name: 'Avenida de España', address: { road: 'Avenida de España', town: 'Estepona' } }
+  const shop = { category: 'shop', type: 'supermarket', addresstype: 'shop', name: 'Mercadona', address: { town: 'Estepona' } }
+  const found = parseSearch([result({ ...street, lat: '36.21' }), result({ ...street, lat: '36.20' }), result({ ...street, lat: '36.22', address: { road: 'Avenida de España', town: 'Casares' } }), result({ ...shop, lat: '36.30' }), result({ ...shop, lat: '36.35' })], LA_LINEA)
+  expect(found.map(({ label, address, coordinate }) => `${label} ${address} ${coordinate[1]}`)).toEqual(['Avenida de España Estepona 36.2', 'Avenida de España Casares 36.22', 'Mercadona Estepona 36.3', 'Mercadona Estepona 36.35'])
+})
+
+test('ni paradas de autobús ni la provincia repetida, y fuera de España se dice el país', () => {
+  const found = parseSearch([
+    result({ name: 'Hospital (Calle Inventada)', type: 'bus_stop', lat: '36.17' }),
+    result({ name: 'Lisboa', category: 'boundary', addresstype: 'city', lat: '38.7', address: { city: 'Lisboa', country: 'Portugal' } }),
+    result({ name: 'Lisboa', category: 'boundary', addresstype: 'county', lat: '39', address: { county: 'Lisboa', country: 'Portugal' } }),
+  ], LA_LINEA, 'lisboa')
+  expect(found).toEqual([{ label: 'Lisboa', address: 'Portugal', coordinate: [-5.3, 38.7] }])
+  // Si solo hay paradas, es que se buscaba una.
+  expect(parseSearch([result({ name: 'Parada', type: 'bus_stop' })], LA_LINEA, 'parada')).toHaveLength(1)
+})
+
+test('una ciudad que también es país o provincia sale una vez, y lo que se llama igual lejos va detrás', () => {
+  const twice = parseSearch([
+    result({ name: 'Gibraltar', addresstype: 'country', lat: '36.10', address: { country: 'Gibraltar' } }),
+    result({ name: 'Gibraltar', addresstype: 'city', lat: '36.14', address: { city: 'Gibraltar', country: 'Gibraltar' } }),
+  ], LA_LINEA, 'gibraltar')
+  expect(twice.map(({ coordinate }) => coordinate[1])).toEqual([36.14])
+  // El término municipal viene primero, pero hay que ir al casco.
+  const town = { name: 'Pueblo', addresstype: 'city', address: { city: 'Pueblo', province: 'Málaga' } }
+  const centre = parseSearch([result({ ...town, category: 'boundary', lon: '-4.80' }), result({ ...town, category: 'place', lon: '-4.88' })], LA_LINEA, 'pueblo')
+  expect(centre.map(({ coordinate }) => coordinate[0])).toEqual([-4.88])
+  // uno de Salamanca se llama «Restaurante Estepona»
+  const food = { category: 'amenity', type: 'restaurant', addresstype: 'amenity' }
+  const found = parseSearch([
+    result({ ...food, name: 'Restaurante Estepona', lat: '40.7', address: { village: 'Vecinos' } }),
+    result({ ...food, name: 'Restaurante Inventado', lat: '36.4', address: { town: 'Estepona' } }),
+  ], LA_LINEA, 'restaurante estepona')
+  expect(found.map(({ label }) => label)).toEqual(['Restaurante Inventado', 'Restaurante Estepona'])
+})
+
+test('unas coordenadas pegadas valen como destino sin preguntar a nadie', async () => {
+  const request = vi.fn()
+  vi.stubGlobal('fetch', request)
+  const { signal } = new AbortController()
+  for (const text of ['36.5123, -5.1234', '(36.5123 -5.1234)', '36,5123; -5,1234']) expect(await searchPlaces(text, LA_LINEA, signal)).toEqual([{ label: 'Punto 36.5123, -5.1234', coordinate: [-5.1234, 36.5123] }])
+  expect(request).not.toHaveBeenCalled()
+})
+
+test('«farmacia» busca las de alrededor, y «parking en un pueblo» las de ese pueblo', async () => {
+  const asked: URLSearchParams[] = []
+  vi.stubGlobal('fetch', async (url: string) => {
+    const params = new URLSearchParams(url.split('?')[1])
+    asked.push(params)
+    return new Response(JSON.stringify(params.get('q')!.startsWith('[') ? [result({ address: { road: 'Calle Inventada', town: 'Estepona' } })] : []))
+  })
+  const { signal } = new AbortController()
+  const [pharmacy] = await searchPlaces('Farmacia más cercana', LA_LINEA, signal)
+  expect(pharmacy).toMatchObject({ label: 'Farmacia', address: 'Calle Inventada · Estepona' })
+  expect(asked.map((params) => [params.get('q'), params.get('bounded')])).toEqual([['[amenity=pharmacy]', '1']])
+  // Unos 10 km alrededor de un punto redondeado: tampoco aquí se manda la posición del coche.
+  expect(asked[0].get('viewbox')).toBe('-5.45,36.25,-5.25,36.05')
+  await searchPlaces('parking en Estepona', LA_LINEA, signal)
+  expect(asked.slice(1).map((params) => params.get('q'))).toEqual(['parking en Estepona', '[amenity=parking] estepona'])
+})

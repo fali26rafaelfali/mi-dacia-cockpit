@@ -86,6 +86,7 @@ const ICONS = {
   sliders: <><circle cx="15" cy="7.5" r="2.3" /><circle cx="9" cy="16.5" r="2.3" /><path d="M4 7.5h8.7M17.3 7.5H20M4 16.5h2.7M11.3 16.5H20" /></>,
   backup: <path d="M4 9.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9.5M3 4.5h18v5H3zM12 12v5M9.7 14.8L12 17l2.3-2.2" />,
   restore: <path d="M4 9.5V19a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1V9.5M3 4.5h18v5H3zM12 17v-5M9.7 14.2L12 12l2.3 2.2" />,
+  wheel: <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="2.4" /><path d="M3.2 11h6.6M14.2 11h6.6M12 14.4V21" /></>,
   windshield: <path d="M5.5 6.5h13L21 16c-5.8-1.8-12.2-1.8-18 0L5.5 6.5zM8.5 10.8h7M12 20v-2" />,
 } satisfies Record<string, ReactNode>
 

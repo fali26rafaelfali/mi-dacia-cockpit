@@ -2,6 +2,7 @@ import type { DiagnosticItem, StatusItem, SystemState, TripData, VehicleAlert } 
 import { decimal } from '../core/format'
 import { Car3D } from '../features/map/Car3D'
 import type { RouteLane } from '../features/map/types'
+import { ARROW_ICONS } from './arrowIcons'
 import { Icon, type IconName } from './Icon'
 
 const stateLabels: Record<SystemState, string> = {
@@ -93,10 +94,6 @@ export interface DriveHudProps {
   remainingKm: number
   headingDeg: number
   lanes?: RouteLane[]
-}
-
-const ARROW_ICONS: Record<string, IconName> = {
-  '↑': 'straight', '←': 'left', '→': 'right', '↖': 'slightLeft', '↗': 'slightRight', '↶': 'uturn', '⟳': 'roundabout', '●': 'flag',
 }
 
 const laneIcon = (indications: string[]): IconName => {

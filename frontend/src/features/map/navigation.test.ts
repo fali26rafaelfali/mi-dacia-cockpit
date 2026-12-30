@@ -26,10 +26,12 @@ test('da una instrucción de voz precisa antes y al entrar en una rotonda', () =
   expect(getVoiceGuidance(near, 'Avenida de España')).toEqual({
     stage: 'near',
     message: 'En 100 metros, entra en la rotonda y toma la segunda salida hacia A-7',
+    recorded: 'En 100 metros, entra en la rotonda y toma la segunda salida',
   })
   expect(getVoiceGuidance(now, 'Avenida de España')).toEqual({
     stage: 'now',
     message: 'En la rotonda, toma la segunda salida hacia A-7',
+    recorded: 'En la rotonda, toma la segunda salida',
   })
 })
 
@@ -71,6 +73,9 @@ test('usa la distancia actual y adelanta el aviso a velocidad alta', () => {
   const highway = getNavigationInstruction(route, turn - 300, 'Destino')
   expect(getVoiceGuidance(highway, 'A-7', 100)?.stage).toBe('near')
   expect(getVoiceGuidance(highway, 'A-7', 30)?.stage).toBe('far')
+  // Lo grabado no dice calles y redondea a la distancia más cercana que hay.
+  expect(getVoiceGuidance(close, 'A-7', 20)?.recorded).toBe('En 50 metros, gira a la izquierda')
+  expect(getVoiceGuidance(highway, 'A-7', 30)?.recorded).toBe('Continúa 300 metros por esta vía')
 })
 
 test('no repite ni retrocede a avisos anteriores cuando oscila el GPS', () => {

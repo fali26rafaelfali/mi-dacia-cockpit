@@ -20,6 +20,8 @@ export interface GuidancePresentation {
 export interface VoiceGuidance {
   stage: 'far' | 'near' | 'now'
   message: string
+  /** Lo mismo con las palabras que hay grabadas: sin nombres de calles y con la distancia redondeada. */
+  recorded: string
 }
 
 /** Último aviso de giro que ha dicho la voz. */
@@ -28,6 +30,14 @@ export interface SpokenGuidance {
   stage: VoiceGuidance['stage']
   atMs: number
 }
+
+/** Distancias de las frases grabadas. Seguidas, para no redondear mucho. */
+export const RECORDED_NEAR_M = [30, 50, 100, 150, 200, 250, 300, 400, 500]
+export const RECORDED_FAR_M = [
+  150, 200, 300, 400, 500, 600, 700, 800, 900,
+  ...[1, 1.5, 2, 2.5, 3, 4, 5, 6, 7, 8, 9, 10, 12, 15, 20, 25, 30, 40, 50, 75, 100, 150, 200].map((km) => km * 1000),
+]
+const closest = (options: number[], distanceM: number) => options.reduce((best, option) => Math.abs(option - distanceM) < Math.abs(best - distanceM) ? option : best)
 
 const ordinal = (exit: number) => {
   const names = ['', 'primera', 'segunda', 'tercera', 'cuarta', 'quinta', 'sexta']
@@ -81,6 +91,23 @@ function describe(maneuver: RouteManeuver, destination: string): { full: string;
   return { full: maneuver.roadName ? `Continúa por ${maneuver.roadName}` : 'Continúa recto', short: 'Continúa recto' }
 }
 
+function sayGuidance(stage: VoiceGuidance['stage'], maneuver: RouteManeuver, distanceLabel: string, currentRoad: string): string {
+  const roundabout = /roundabout|rotary/.test(maneuver.type)
+  const road = maneuver.roadName ? ` hacia ${maneuver.roadName}` : ''
+  const exit = maneuver.exit && maneuver.exit > 0 ? `la ${ordinal(maneuver.exit)} salida` : 'la salida indicada'
+  const { full } = describe(maneuver, '')
+  const instruction = full.charAt(0).toLowerCase() + full.slice(1)
+  if (maneuver.type === 'arrive') return stage === 'now' ? 'Tu destino está justo delante' : `En ${distanceLabel} llegarás a tu destino`
+  if (stage === 'now') return roundabout ? `En la rotonda, toma ${exit}${road}` : `Ahora, ${instruction}`
+  if (stage === 'near') return roundabout ? `En ${distanceLabel}, entra en la rotonda y toma ${exit}${road}` : `En ${distanceLabel}, ${instruction}`
+  return `Continúa ${distanceLabel}${currentRoad ? ` por ${currentRoad}` : ' por esta vía'}`
+}
+
+export function recordedGuidance(stage: VoiceGuidance['stage'], maneuver: RouteManeuver, distanceM: number): string {
+  const distance = closest(stage === 'far' ? RECORDED_FAR_M : RECORDED_NEAR_M, distanceM)
+  return sayGuidance(stage, { ...maneuver, roadName: '' }, formatNavigationDistance(distance), '')
+}
+
 export function getVoiceGuidance(navigation: NavigationInstruction, currentRoad: string, speedKph = 0): VoiceGuidance | null {
   const maneuver = navigation.maneuver
   if (!maneuver || /exit roundabout|exit rotary/.test(maneuver.type)) return null
@@ -88,22 +115,11 @@ export function getVoiceGuidance(navigation: NavigationInstruction, currentRoad:
   const nowThreshold = Math.min(65, Math.max(20, speedKph / 3.6 * 3))
   const nearThreshold = Math.min(500, Math.max(115, speedKph / 3.6 * 12))
   const stage = distance <= nowThreshold ? 'now' : distance <= nearThreshold ? 'near' : 'far'
-  const roundabout = /roundabout|rotary/.test(maneuver.type)
-  const road = maneuver.roadName ? ` hacia ${maneuver.roadName}` : ''
-  const exit = maneuver.exit && maneuver.exit > 0 ? `la ${ordinal(maneuver.exit)} salida` : 'la salida indicada'
-  const instruction = navigation.instruction.charAt(0).toLowerCase() + navigation.instruction.slice(1)
-  if (maneuver.type === 'arrive') {
-    return { stage, message: stage === 'now' ? 'Tu destino está justo delante' : `En ${navigation.distanceLabel} llegarás a tu destino` }
+  return {
+    stage,
+    message: sayGuidance(stage, maneuver, navigation.distanceLabel, currentRoad),
+    recorded: recordedGuidance(stage, maneuver, distance),
   }
-  if (stage === 'now') {
-    return { stage, message: roundabout ? `En la rotonda, toma ${exit}${road}` : `Ahora, ${instruction}` }
-  }
-  if (stage === 'near') {
-    return { stage, message: roundabout
-      ? `En ${navigation.distanceLabel}, entra en la rotonda y toma ${exit}${road}`
-      : `En ${navigation.distanceLabel}, ${instruction}` }
-  }
-  return { stage, message: `Continúa ${navigation.distanceLabel}${currentRoad ? ` por ${currentRoad}` : ' por esta vía'}` }
 }
 
 // Avanza de fase sin volver a emitir avisos antiguos si oscila el GPS.

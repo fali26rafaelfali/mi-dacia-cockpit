@@ -2,8 +2,9 @@ import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } fr
 import type { KnownPosition } from '../core/emergency'
 import { formatKm } from '../core/format'
 import type { Destination, Places } from '../core/types'
-import { distanceBetween, NoRoadError } from '../features/map/route'
+import { distanceBetween } from '../features/map/route'
 import type { Coordinate } from '../features/map/types'
+import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../features/places/goThere'
 import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
 import { missingNumber, searchPlaces } from '../features/places/search'
 import { canSuggest, fitsQuery, SUGGEST_AFTER_MS, suggestPlaces } from '../features/places/suggest'
@@ -23,13 +24,9 @@ const TOWNS: Destination[] = [
 const NEARBY = ['Gasolinera', 'Farmacia', 'Supermercado', 'Aparcamiento', 'Cajero', 'Taller']
 const FIXED: FixedPlace[] = ['home', 'work']
 const FIXED_ICONS: Record<FixedPlace, IconName> = { home: 'home', work: 'briefcase' }
-const FRESH_MS = 15_000
 /** Para guardar Casa o Trabajo; para salir a conducir vale cualquiera, porque la ruta se recalcula en marcha. */
 const MAX_SAVED_ERROR_M = 100
 const MAX_SHOWN = 8
-
-/** Un fallo que ya lleva el texto que hay que enseñar. */
-class Notice extends Error {}
 
 /** El mismo sitio viene de lo guardado y del buscador, con el punto algo cambiado y a veces sin dirección. */
 const isRepeated = (a: Destination, b: Destination) => isSamePlace(a, b) || (a.label === b.label && (a.address === b.address || !a.address || !b.address) && distanceBetween(a.coordinate, b.coordinate) < 3_000)
@@ -55,20 +52,6 @@ function useWarmPosition(lastKnown: KnownPosition | null): () => KnownPosition |
     }
   }, [isKnown])
   return () => lastKnown ?? warmRef.current
-}
-
-function findPosition(lastKnown: KnownPosition | null): Promise<{ coordinate: Coordinate; accuracyM: number | null }> {
-  if (lastKnown && Date.now() - lastKnown.timestamp <= FRESH_MS) return Promise.resolve({ coordinate: [lastKnown.longitude, lastKnown.latitude], accuracyM: lastKnown.accuracyM })
-  return new Promise((resolve, reject) => {
-    if (!('geolocation' in navigator)) { reject(new Notice('Este navegador no da acceso a la ubicación.')); return }
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => resolve({ coordinate: [coords.longitude, coords.latitude], accuracyM: coords.accuracy }),
-      ({ code }) => reject(new Notice(code === 1
-        ? 'La tablet no deja usar la ubicación. Actívala en los permisos del navegador.'
-        : 'No hay señal GPS ahora mismo. Vuelve a intentarlo en un sitio despejado.')),
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: FRESH_MS },
-    )
-  })
 }
 
 function PlaceButton({ icon, title, detail, aside, busy, disabled, onClick }: {
@@ -246,13 +229,12 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
       const start = from.coordinate ?? (await findPosition(position())).coordinate
       // Si se ha cerrado la ventana mientras buscaba el GPS, ya no se quiere ir.
       if (!openRef.current) return
-      if (isSamePlace({ coordinate: start }, to)) throw new Notice(origin ? 'La salida y el destino son el mismo sitio.' : `Ya estás ahí: ${to.label} está a menos de 40 metros.`)
+      if (!origin) assertFar(start, to)
+      else if (isSamePlace(origin, to)) throw new Notice('La salida y el destino son el mismo sitio.')
       setBusy({ key, text: 'Calculando ruta…', canClose: false })
       await (origin ? onRoute(origin, to) : onGoFromHere(start, to))
     } catch (reason) {
-      setError(reason instanceof Notice ? reason.message
-        : reason instanceof NoRoadError ? `No hay carretera hasta ${to.label}${reason.gapM === null ? '' : `: la ruta se quedaría a ${formatKm(reason.gapM)}`}. Si hay que coger un barco, elige el puerto como destino.`
-        : 'No se pudo calcular la ruta. Comprueba la conexión y vuelve a intentarlo.')
+      setError(routeProblem(reason, to))
       setBusy(null)
     }
   }

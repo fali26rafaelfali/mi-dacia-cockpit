@@ -35,6 +35,8 @@ export interface CockpitSettings {
   theme: 'dark' | 'light' | 'system'
   language: string
   voiceEnabled: boolean
+  /** Voz grabada, más natural pero sin nombres de calles, en vez de la de la tablet. */
+  recordedVoice: boolean
   wakeLockEnabled: boolean
   motionEnabled: boolean
   radarAlertsEnabled: boolean
@@ -223,6 +225,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   theme: 'dark',
   language: 'es-ES',
   voiceEnabled: true,
+  recordedVoice: true,
   wakeLockEnabled: true,
   motionEnabled: false,
   radarAlertsEnabled: true,

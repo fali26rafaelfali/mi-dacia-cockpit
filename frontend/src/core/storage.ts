@@ -66,6 +66,7 @@ export function parseSettings(value: unknown): CockpitSettings {
     ...DEFAULT_SETTINGS,
     ...saved,
     voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
+    recordedVoice: saved.recordedVoice !== false,
     fuelType: FUEL_TYPES.includes(saved.fuelType!) ? saved.fuelType! : DEFAULT_SETTINGS.fuelType,
     speedWarningKph: typeof warning === 'number' && warning >= SPEED_WARNING_RANGE.min && warning <= SPEED_WARNING_RANGE.max ? warning : null,
   }

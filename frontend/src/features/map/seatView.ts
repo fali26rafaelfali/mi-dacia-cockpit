@@ -77,6 +77,22 @@ export function placeOn([a, b, c, d, e, f, g, h]: readonly number[], width: numb
   return `matrix3d(${[a * W / width, d * H / width, 0, g / width, b * W / height, e * H / height, 0, h / height, 0, 0, 1, 0, c * W, f * H, 0, 1].map((value) => Number(value.toFixed(8))).join(',')})`
 }
 
+/**
+ * Igual, pero solo inclinado. Chrome 159 dibuja finísimas las líneas de un SVG en perspectiva, y los relojes y la pantalla
+ * tienen tan poca que sin ella no se separan más de tres píxeles de su sitio.
+ */
+export function placeFlatOn([a, b, c, d, e, f, g, h]: readonly number[], width: number, height: number): string {
+  const corner = (u: number, v: number) => {
+    const depth = g * u + h * v + 1
+    return [(a * u + b * v + c) / depth * CABIN_PX.width, (d * u + e * v + f) / depth * CABIN_PX.height]
+  }
+  const [topLeft, topRight, bottomLeft, bottomRight] = [corner(0, 0), corner(1, 0), corner(0, 1), corner(1, 1)]
+  const across = [0, 1].map((axis) => (topRight[axis] - topLeft[axis] + bottomRight[axis] - bottomLeft[axis]) / 2)
+  const down = [0, 1].map((axis) => (bottomLeft[axis] - topLeft[axis] + bottomRight[axis] - topRight[axis]) / 2)
+  const start = [0, 1].map((axis) => (topLeft[axis] + topRight[axis] + bottomLeft[axis] + bottomRight[axis]) / 4 - (across[axis] + down[axis]) / 2)
+  return `matrix(${[across[0] / width, across[1] / width, down[0] / height, down[1] / height, ...start].map((value) => Number(value.toFixed(6))).join(',')})`
+}
+
 export interface SeatView {
   fovDeg: number
   heightPx: number

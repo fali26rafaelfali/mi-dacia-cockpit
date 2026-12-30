@@ -1,7 +1,7 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import { buildDriveRoute, distanceBetween } from './route'
-import { CABIN, CABIN_PX, cabinLayout, enterSeat, leaveSeat, placeOn, seatCamera, steeringFor } from './seatView'
+import { CABIN, CABIN_PX, cabinLayout, enterSeat, leaveSeat, placeFlatOn, placeOn, seatCamera, steeringFor } from './seatView'
 import type { Coordinate } from './types'
 import { moveCoordinate } from './vehicleMotion'
 
@@ -38,6 +38,19 @@ test('los relojes y el volante caen en la imagen donde dice Blender', () => {
   const [right, bottom] = on(cluster, 492, 200)
   expect(right).toBeCloseTo((.21016 - .012178 + .344579) / (.036339 - .027574 + 1), 4)
   expect(bottom).toBeCloseTo((.013445 + .126654 + .608621) / (.036339 - .027574 + 1), 4)
+})
+
+test.each([['los relojes', CABIN.cluster, 492, 200], ['la pantalla', CABIN.screen, 400, 240]] as const)('%s van sin perspectiva, que en Chrome afina las líneas, y casi en el mismo sitio', (_, place, width, height) => {
+  const flat = placeFlatOn(place, width, height)
+  expect(flat).toMatch(/^matrix\(/)
+  const m = flat.slice(7, -1).split(',').map(Number)
+  const [a, b, c, d, e, f, g, h] = place
+  for (const [u, v] of [[0, 0], [1, 0], [0, 1], [1, 1], [.5, .5]]) {
+    const depth = g * u + h * v + 1
+    const x = m[0] * u * width + m[2] * v * height + m[4] - (a * u + b * v + c) / depth * CABIN_PX.width
+    const y = m[1] * u * width + m[3] * v * height + m[5] - (d * u + e * v + f) / depth * CABIN_PX.height
+    expect(Math.hypot(x, y)).toBeLessThan(3)
+  }
 })
 
 describe('la cámara', () => {

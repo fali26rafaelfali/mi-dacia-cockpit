@@ -1,7 +1,7 @@
 import type { RefObject } from 'react'
 import { Icon, type IconName } from '../../components/Icon'
 import { decimal } from '../../core/format'
-import { CABIN, CABIN_PX, cabinImage, placeOn, type CabinLayout } from './seatView'
+import { CABIN, CABIN_PX, cabinImage, placeFlatOn, placeOn, type CabinLayout } from './seatView'
 
 export interface DashReadings {
   speedKph: number
@@ -18,8 +18,8 @@ const CLUSTER = { width: 492, height: 200 }
 const SCREEN = { width: 400, height: 240 }
 const WHEEL_PX = 640
 const PLACES = {
-  cluster: placeOn(CABIN.cluster, CLUSTER.width, CLUSTER.height),
-  screen: placeOn(CABIN.screen, SCREEN.width, SCREEN.height),
+  cluster: placeFlatOn(CABIN.cluster, CLUSTER.width, CLUSTER.height),
+  screen: placeFlatOn(CABIN.screen, SCREEN.width, SCREEN.height),
   wheel: placeOn(CABIN.wheel, WHEEL_PX, WHEEL_PX),
 }
 const MAX_RPM = 7_000

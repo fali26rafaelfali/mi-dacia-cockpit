@@ -233,7 +233,11 @@
 .cockpit-vehicle-pin__tip{width:15px;height:15px;margin-top:-9px;border-right:2px solid #dff2ff;border-bottom:2px solid #dff2ff;background:#0754a1;transform:rotate(45deg);transition:opacity .18s ease}
 /* 160 px es la medida de partida: el tamaño según el carril y el ángulo los pone animateDriveMap. */
 .cockpit-vehicle-pin__close-car{position:absolute;bottom:0;left:50%;width:160px;height:160px;margin-left:-80px;opacity:0;transform-origin:center;transition:opacity .18s ease}
-.cockpit-vehicle-pin__sprite{position:absolute;inset:0;background-repeat:no-repeat}
+/* Las dos vistas del coche se suman al fundirse: así no se transparenta a mitad de un giro. */
+.cockpit-vehicle-pin__body{position:absolute;inset:0;isolation:isolate}
+.cockpit-vehicle-pin__sprite{position:absolute;inset:0;background-repeat:no-repeat;mix-blend-mode:plus-lighter}
+.cockpit-vehicle-pin__ground{position:absolute;inset:0}
+.cockpit-vehicle-pin__shadow{position:absolute;top:50%;left:50%;width:50px;height:124px;margin:-60px 0 0 -23px;border-radius:14px;background:#0009;box-shadow:0 0 9px 7px #0009}
 .cockpit-vehicle-pin.is-close{filter:none}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__bubble,.cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__tip{opacity:0}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__bubble{transform:scale(.7)}

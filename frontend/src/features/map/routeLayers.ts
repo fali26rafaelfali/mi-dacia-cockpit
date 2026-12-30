@@ -1,13 +1,18 @@
 import type { ExpressionSpecification, FilterSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import { drivePath } from './drivePath'
 import { installManeuverPreview, scaleManeuverPreview } from './Maneuvers3D'
+import { ON_THE_GROUND, createDrawing } from './mapDrawing'
 import { laneMeasures, laneWidth, realWidth, scaleStreets } from './scale'
 import { dressStreets } from './streetColours'
-import type { Coordinate, DriveRoute } from './types'
+import type { Coordinate, DriveRoute, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
+import { sliceRoute } from './vehicleMotion'
 
 const ARROW_EVERY_M = 25
 const SEAT_ROUTE_M = .95
+/** De cerca basta con lo último recorrido, y a trozos: así solo cambia el del coche. */
+const TRAIL_M = 3_000
+const PIECE_M = 150
 
 const nothing = { type: 'FeatureCollection' as const, features: [] }
 const line = (coordinates: readonly Coordinate[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coordinates.map((point) => [...point]) } })
@@ -72,7 +77,7 @@ export function routeArrows(route: DriveRoute) {
 
 export function installRouteLayers(map: MapLibreMap): void {
   addImages(map)
-  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-destination']) map.addSource(source, { type: 'geojson', data: nothing })
+  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-destination']) map.addSource(source, { ...ON_THE_GROUND, data: nothing })
   const layers = map.getStyle().layers
   // Debajo de los edificios (se ve a través de ellos) y de los nombres de las calles.
   const buildings = layers.find(({ id }) => id === 'building-3d')?.id ?? layers.find(({ type }) => type === 'symbol')?.id
@@ -117,7 +122,6 @@ export function showRoute(map: MapLibreMap, route: DriveRoute): void {
   const end = route.points[route.points.length - 1].coordinate
   const set = (id: string, data: Parameters<GeoJSONSource['setData']>[0]) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
   set('demo-route', line(drivePath(route).map(({ coordinate }) => coordinate)))
-  set('route-travelled', nothing)
   set('route-arrows', routeArrows(route))
   set('route-destination', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...end] } })
   scaleStreets(map, latitude)
@@ -141,7 +145,22 @@ export function scaleRoute(map: MapLibreMap, route: DriveRoute, seat: boolean): 
   scaleManeuverPreview(map, latitude, seat)
 }
 
-export function showTravelled(map: MapLibreMap, coordinates: readonly Coordinate[]): void {
-  const source = map.getSource('route-travelled') as GeoJSONSource | undefined
-  source?.setData(line(coordinates))
+/** Lo ya recorrido, en gris. */
+export function createTrail(map: MapLibreMap, path: RoutePoint[]) {
+  const draw = createDrawing(map, 'route-travelled')
+  const finished = new Map<number, ReturnType<typeof piece>>()
+  const piece = (id: number, fromM: number, toM: number) => ({ ...line(sliceRoute(path, fromM, toM)), id })
+  return (travelledM: number, near: boolean): void => {
+    if (travelledM <= 0) return draw([])
+    if (!near) return draw([piece(1, 0, travelledM)])
+    const pieces = []
+    for (let index = Math.floor(Math.max(0, travelledM - TRAIL_M) / PIECE_M); index * PIECE_M < travelledM; index += 1) {
+      const fromM = index * PIECE_M
+      const whole = fromM + PIECE_M <= travelledM
+      const drawn = whole && finished.get(index) || piece(index + 2, fromM, Math.min(fromM + PIECE_M, travelledM))
+      if (whole) finished.set(index, drawn)
+      pieces.push(drawn)
+    }
+    draw(pieces)
+  }
 }

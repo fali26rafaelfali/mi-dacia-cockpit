@@ -37,7 +37,7 @@ test('sabe si la calle dobla antes de llegar', () => {
 /** Lo justo de MapLibre: mira al norte desde 80 metros por encima, sin inclinar. */
 function fakeMap(pois: { id: number; name?: string; subclass: string; at: Coordinate }[]) {
   const handlers = new Map<string, ((event: unknown) => void)[]>()
-  const sources = new Map<string, { data: { features: { id: number; properties: Record<string, unknown> }[] }; setData(data: unknown): void }>()
+  const sources = new Map<string, { data: { features: { id: number; properties: Record<string, unknown> }[] }; setData(data: unknown): void; updateData(diff: { remove: number[]; add: { id: number; properties: Record<string, unknown> }[] }): void }>()
   const layers = [{ id: 'poi_r1', type: 'symbol', 'source-layer': 'poi' }, { id: 'highway-name', type: 'symbol', 'source-layer': 'transportation_name' }]
   const container = document.createElement('div')
   Object.defineProperties(container, { clientWidth: { value: 500 }, clientHeight: { value: 500 } })
@@ -45,7 +45,10 @@ function fakeMap(pois: { id: number; name?: string; subclass: string; at: Coordi
   const map = {
     getContainer: () => container, getCanvas: () => container, getStyle: () => ({ layers }), getLayer: () => undefined,
     addLayer: vi.fn(), setLayoutProperty: vi.fn(), setFeatureState: vi.fn(), hasImage: () => true, addImage: vi.fn(), removeImage: vi.fn(),
-    addSource: (id: string, { data }: { data: never }) => { const source = { data, setData: (next: never) => { source.data = next } }; sources.set(id, source) },
+    addSource: (id: string, { data }: { data: never }) => { const source: { data: { features: { id: number; properties: Record<string, unknown> }[] } } & Pick<NonNullable<ReturnType<typeof sources.get>>, 'setData' | 'updateData'> = {
+        data, setData: (next: never) => { source.data = next },
+        updateData: ({ remove, add }) => { source.data = { features: [...source.data.features.filter((old) => !remove.includes(old.id) && !add.some((next) => next.id === old.id)), ...add] } },
+      }; sources.set(id, source) },
     getSource: (id: string) => sources.get(id),
     querySourceFeatures: vi.fn(() => pois.map(({ id, name, subclass, at }) => ({ id, properties: { class: subclass, subclass, name }, geometry: { type: 'Point', coordinates: at } }))),
     getZoom: () => state.zoom, getCenter: () => ({ lng: START[0], lat: START[1] + 100 / 111_194.93 }), getPadding: () => ({}), getPitch: () => 0, getBearing: () => 0,

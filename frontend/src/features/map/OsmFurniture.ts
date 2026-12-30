@@ -1,4 +1,5 @@
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import { ON_THE_GROUND } from './mapDrawing'
 import { readSaved, saveBatch } from './osmStore'
 import { roadsideQuery, tileBoxes, tilesAlong } from './osmTiles'
 import { planRoadside, type OsmElement } from './roadside'
@@ -68,7 +69,7 @@ export function plateSize(metres: number, latitude: number, minimumPx: (zoom: nu
 
 export function installOsmFurniture(map: MapLibreMap): void {
   addSignImages(map)
-  map.addSource('osm-road-furniture', { type: 'geojson', data: emptyCollection })
+  map.addSource('osm-road-furniture', { ...ON_THE_GROUND, data: emptyCollection })
   map.addLayer({
     id: 'osm-zebras', type: 'fill', source: 'osm-road-furniture', minzoom: 17,
     filter: ['==', ['get', 'kind'], 'zebra'],

@@ -1,5 +1,6 @@
-import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type { ExpressionSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import { drivePath } from './drivePath'
+import { ON_THE_GROUND, createDrawing, type Drawn } from './mapDrawing'
 import { laneMeasures, laneWidth, realWidth } from './scale'
 import type { DriveRoute, RouteManeuver } from './types'
 import { pointAtDistance } from './useDemoDrive'
@@ -39,7 +40,7 @@ function addArrowHead(map: MapLibreMap): void {
 /** Flecha blanca pintada sobre la propia calle con la forma del giro. */
 export function installManeuverPreview(map: MapLibreMap, beforeLine?: string, beforeHead?: string): void {
   addArrowHead(map)
-  map.addSource('next-maneuver', { type: 'geojson', data: emptyCollection })
+  map.addSource('next-maneuver', { ...ON_THE_GROUND, data: emptyCollection })
   const layout = { 'line-cap': 'butt' as const, 'line-join': 'round' as const }
   map.addLayer({ id: 'next-maneuver-casing', type: 'line', source: 'next-maneuver', minzoom: 15, filter: ['==', ['geometry-type'], 'LineString'], layout, paint: { 'line-color': '#0a2a52' } }, beforeLine)
   map.addLayer({ id: 'next-maneuver-line', type: 'line', source: 'next-maneuver', minzoom: 15, filter: ['==', ['geometry-type'], 'LineString'], layout, paint: { 'line-color': '#fff' } }, beforeLine)
@@ -73,23 +74,28 @@ function nextDrawnManeuver(route: DriveRoute, distanceM: number): { maneuver: Ro
   return null
 }
 
-export function updateNextManeuver(map: MapLibreMap, route: DriveRoute, distanceM: number): void {
-  const next = nextDrawnManeuver(route, distanceM)
-  const source = map.getSource('next-maneuver') as GeoJSONSource | undefined
-  if (!next || next.maneuver.distanceM - distanceM > SHOW_FROM_M) {
-    source?.setData(emptyCollection)
-    return
-  }
-  const endM = Math.min(route.distanceM, next.lastM + AFTER_M)
+export function createManeuverPreview(map: MapLibreMap, route: DriveRoute) {
+  const draw = createDrawing(map, 'next-maneuver')
   const path = drivePath(route)
-  // Por detrás del coche ya no hace falta.
-  const coordinates = sliceRoute(path, Math.max(distanceM, next.maneuver.distanceM - BEFORE_M), endM).map((point) => [...point])
-  const { bearingDeg } = pointAtDistance(path, endM)
-  source?.setData({
-    type: 'FeatureCollection',
-    features: [
-      { type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } },
-      { type: 'Feature', properties: { bearing: bearingDeg }, geometry: { type: 'Point', coordinates: coordinates[coordinates.length - 1] } },
-    ],
-  })
+  let drawnFromM = -1
+  let drawnToM = -1
+  let arrow: Drawn[] = []
+  return (distanceM: number): void => {
+    const next = nextDrawnManeuver(route, distanceM)
+    if (!next || next.maneuver.distanceM - distanceM > SHOW_FROM_M) return draw([])
+    const endM = Math.min(route.distanceM, next.lastM + AFTER_M)
+    // Por detrás del coche ya no hace falta.
+    const startM = Math.max(distanceM, next.maneuver.distanceM - BEFORE_M)
+    if (startM !== drawnFromM || endM !== drawnToM) {
+      const coordinates = sliceRoute(path, startM, endM).map((point) => [...point])
+      const { bearingDeg } = pointAtDistance(path, endM)
+      arrow = [
+        { type: 'Feature', id: 1, properties: {}, geometry: { type: 'LineString', coordinates } },
+        { type: 'Feature', id: 2, properties: { bearing: bearingDeg }, geometry: { type: 'Point', coordinates: coordinates[coordinates.length - 1] } },
+      ]
+      drawnFromM = startM
+      drawnToM = endM
+    }
+    draw(arrow)
+  }
 }

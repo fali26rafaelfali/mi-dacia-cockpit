@@ -2,16 +2,16 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import { CAR_BODY_PX, CAR_FRAME_PX, type CarCanvas } from './carView'
 import { drivePath } from './drivePath'
 import { autoZoom, blendCamera, carOnScreen, farCenter, farthestView, landscapePitch, northUp, pitchForZoom, type Box, type CameraPose } from './followCamera'
-import { updateNextManeuver } from './Maneuvers3D'
+import { createManeuverPreview } from './Maneuvers3D'
 import { getNavigationInstruction } from './navigation'
 import { distanceBetween } from './route'
-import { showTravelled } from './routeLayers'
+import { createTrail } from './routeLayers'
 import { createPacer } from './pacer'
 import { laneMeasures } from './scale'
 import { SEAT_ZOOM, seatCamera, steeringFor, type SeatView } from './seatView'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
-import { angleBetween, chaseCoordinate, chaseDistance, followsRoute, moveCoordinate, routeHeading, sliceRoute, spring } from './vehicleMotion'
+import { angleBetween, chaseCoordinate, chaseDistance, followsRoute, moveCoordinate, routeHeading, spring } from './vehicleMotion'
 
 /** Sin datos nuevos del GPS el coche sigue como mucho este tiempo (túneles). */
 const MAX_PREDICTION_S = 2
@@ -34,7 +34,6 @@ const TURN_STIFFNESS = 4.5
 const ZOOM_STIFFNESS = 1.8
 /** Lo que se adelanta la vista: menos de lo que tarda en girar, para que se vea al coche meterse en la curva. */
 const VIEW_AHEAD_S = .35
-const TRAIL_M = 3_000
 /** Desde el asiento: la altura del suelo y la cuesta se siguen con suavidad, que el relieve viene a trozos. */
 const GROUND_STIFFNESS = 7
 const SLOPE_STIFFNESS = 2.5
@@ -116,6 +115,8 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
 export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange, onCloseChange }: DriveMapOptions): DriveCamera {
   const { points } = route
   const path = drivePath(route)
+  const showTrail = createTrail(map, path)
+  const showManeuver = createManeuverPreview(map, route)
   const lane = laneMeasures(points[0].coordinate[1])
   const routeBox = points.reduce<Box>(([west, south, east, north], { coordinate: [x, y] }) => [Math.min(west, x), Math.min(south, y), Math.max(east, x), Math.max(north, y)], [180, 90, -180, -90])
   const isDue = createPacer()
@@ -402,9 +403,8 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     // Hasta que cargue el mapa no hay dónde dibujar.
     if (map.getSource('next-maneuver') && Math.abs(travelledM - lastTrailDistance) > .5 && now - lastTrailTime >= (near ? 250 : 1_000)) {
       maneuverM = getNavigationInstruction(route, travelledM, '').distanceM
-      // De cerca basta con lo último recorrido; en viajes largos reenviarlo todo daría tirones.
-      showTravelled(map, sliceRoute(path, near ? travelledM - TRAIL_M : 0, travelledM))
-      updateNextManeuver(map, route, travelledM)
+      showTrail(travelledM, near)
+      showManeuver(travelledM)
       lastTrailTime = now
       lastTrailDistance = travelledM
     }

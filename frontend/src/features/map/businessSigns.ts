@@ -1,7 +1,8 @@
-import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl'
+import type { ExpressionSpecification, Map as MapLibreMap, MapMouseEvent } from 'maplibre-gl'
 import { CHIP_CENTRE, MARGIN, drawPlate, fitName, measureText, plateWidth, type PlateText } from './businessIcons'
 import { businessKind, businessName, type BusinessKind } from './businessKinds'
 import { REST_MS, arrangePlates, lowestTier, plateBox, plateLimit, type Box, type Candidate, type Placed, type Scene } from './businessLayout'
+import { createDrawing, type Drawn } from './mapDrawing'
 import { metresBetween, metresPerPixel, seeThrough, symbolScale, type Lens } from './mapLens'
 import { LANE_OFFSET_M, laneMeasures } from './scale'
 import { distanceBetween } from './route'
@@ -189,7 +190,8 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
   const fading = new Map<number, Placed>()
   const resting = new Map<number, number>()
   const images = new Map<string, number>()
-  let drawn = ''
+  const drawPlates = createDrawing(map, SOURCE)
+  let drawn = new Map<number, Drawn>()
   let staleTiles = true
   let staleSigns = true
   let readAt = Number.NEGATIVE_INFINITY
@@ -388,16 +390,16 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     const features = all.flatMap(({ plate, leaving }) => {
       const business = known.get(plate.id)
       if (!business) return []
-      return [{
-        type: 'Feature' as const, id: plate.id,
+      const feature: Drawn = {
+        type: 'Feature', id: plate.id,
         properties: { image: imageFor(plate, now), side: plate.side, order: leaving ? 0 : plate.id === selected ? 2 : 1 },
-        geometry: { type: 'Point' as const, coordinates: [...spotOf(business)] },
-      }]
+        geometry: { type: 'Point', coordinates: [...spotOf(business)] },
+      }
+      const before = drawn.get(plate.id)
+      return [before && JSON.stringify(before) === JSON.stringify(feature) ? before : feature]
     })
-    const next = JSON.stringify(features)
-    if (next === drawn) return
-    drawn = next
-    ;(map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData({ type: 'FeatureCollection', features })
+    drawPlates(features)
+    drawn = new Map(features.map((feature) => [feature.id, feature]))
     for (const [name, usedAt] of images) {
       if (now - usedAt < KEEP_IMAGE_MS) continue
       images.delete(name)
@@ -434,8 +436,8 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
   const clear = () => {
     placed = []
     fading.clear()
-    drawn = ''
-    ;(map.getSource(SOURCE) as GeoJSONSource | undefined)?.setData(nothing)
+    drawn.clear()
+    drawPlates([])
   }
 
   const look = () => {
@@ -512,7 +514,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
   }
   const click = (event: MapMouseEvent) => onPick(hidden ? null : pick(event))
   /** La tarjeta gráfica ha perdido las imágenes y los datos: se vuelven a poner. */
-  const restore = () => { drawn = ''; schedule() }
+  const restore = () => { drawn.clear(); schedule() }
   const hover = (event: MapMouseEvent) => { map.getCanvas().style.cursor = placed.length && pick(event) ? 'pointer' : '' }
 
   map.on('move', schedule)

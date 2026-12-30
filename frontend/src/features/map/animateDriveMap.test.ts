@@ -43,13 +43,17 @@ function setup() {
   const surface = document.createElement('div')
   const container = document.createElement('div')
   Object.defineProperties(container, { clientHeight: { value: 600 }, clientWidth: { value: 620 } })
-  const setData = vi.fn()
+  const sources = new Map<string, { setData: ReturnType<typeof vi.fn>; updateData: ReturnType<typeof vi.fn> }>()
+  const getSource = (id: string) => {
+    if (!sources.has(id)) sources.set(id, { setData: vi.fn(), updateData: vi.fn() })
+    return sources.get(id)!
+  }
   const nativeZoom = { enable: vi.fn(), disable: vi.fn() }
   const map = {
     on: (name: string, listener: () => void) => events.set(name, listener), off: vi.fn(),
     getCanvasContainer: () => surface, getContainer: () => container,
     getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding,
-    getSource: () => ({ setData }), scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
+    getSource, scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
     jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(), isZooming: vi.fn(() => false), queryTerrainElevation: vi.fn<(at: Coordinate) => number | null>(() => 12),
   }
   const node = document.createElement('div')
@@ -67,7 +71,7 @@ function setup() {
     surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
   }
   document.body.append(surface)
-  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, setData, events, onAwayChange, onCloseChange, start, carAt, pointer }
+  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, getSource, events, onAwayChange, onCloseChange, start, carAt, pointer }
 }
 
 function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
@@ -335,7 +339,12 @@ test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y desca
   expect(pitchDeg).toBe(scene.view.pitch)
   expect(sidePx).toBeCloseTo(160 * Number(/scale\(([\d.]+)/.exec(scene.car.style.transform)![1]), 6)
   // Lo recorrido y la flecha del giro: como mucho cuatro veces por segundo cada uno.
-  expect(scene.setData.mock.calls.length).toBeLessThanOrEqual(2 * 4 * 5)
+  const trail = scene.getSource('route-travelled')
+  expect(trail.setData).toHaveBeenCalledOnce()
+  expect(trail.updateData.mock.calls.length).toBeLessThanOrEqual(4 * 5)
+  // Solo el trozo donde va el coche, no todo el recorrido.
+  expect(Math.max(...trail.updateData.mock.calls.map(([{ add }]) => add.length))).toBeLessThanOrEqual(2)
+  expect(scene.getSource('next-maneuver').updateData).not.toHaveBeenCalled()
   scene.live.current = { ...scene.live.current, isPlaying: false, speedKph: 0 }
   run(4000)
   const idle = scene.marker.setLngLat.mock.calls.length

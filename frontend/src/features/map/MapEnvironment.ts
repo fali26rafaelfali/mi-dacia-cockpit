@@ -1,4 +1,5 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { setLandscapeWeather } from './landscape'
 import type { Coordinate } from './types'
 
 export interface MapWeather {
@@ -50,24 +51,8 @@ export async function loadRealWeather(coordinate: Coordinate, signal: AbortSigna
 }
 
 export function applyMapWeather(map: MapLibreMap, host: HTMLElement, weather: MapWeather): void {
-  const hour = new Date().getHours()
-  const sunAzimuth = ((hour - 6) / 12) * 180 + 90
-  const night = !weather.isDay
-  const cloudy = weather.code >= 1
-  map.setLight({
-    anchor: 'map',
-    color: night ? '#8ab4e8' : cloudy ? '#e2e7eb' : '#fff1d5',
-    intensity: night ? .25 : cloudy ? .5 : .72,
-    position: [1.25, sunAzimuth, night ? 25 : 48],
-  })
-  map.setSky({
-    'sky-color': night ? '#050c19' : cloudy ? '#9aa9b4' : '#6eb7e8',
-    'horizon-color': night ? '#17243b' : weather.fog ? '#c7c9c6' : '#d7e9f2',
-    'fog-color': weather.fog ? '#c7c9c6' : night ? '#111c2d' : '#d6e8ef',
-    'horizon-fog-blend': weather.fog ? .85 : .15,
-    'atmosphere-blend': night ? .75 : .55,
-  })
-  host.classList.toggle('cockpit-map-wrap--night', night)
+  setLandscapeWeather(map, weather)
+  host.classList.toggle('cockpit-map-wrap--night', !weather.isDay)
   host.classList.toggle('cockpit-map-wrap--wet', weather.wet)
   host.classList.toggle('cockpit-map-wrap--fog', weather.fog)
 }

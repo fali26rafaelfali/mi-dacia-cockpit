@@ -8,6 +8,7 @@ import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCame
 import { createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
+import { installLandscape, keepRouteClear, putNamesOnGround, relight, showPhoto } from './landscape'
 import { applyMapWeather, installAdaptiveQuality, loadRealWeather } from './MapEnvironment'
 import { COVERED, pitchForZoom } from './followCamera'
 import { labelInSpanish } from './mapLabels'
@@ -23,7 +24,8 @@ function MapTool({ label, icon, pressed, disabled, onClick }: { label: string; i
 
 /** Tiempo que se leen los créditos del mapa antes de plegarse en su botón. */
 const ATTRIBUTION_VISIBLE_MS = 6_000
-const LANDSCAPE_ZOOM = 14.5
+/** Una casa de diez metros mide así unos 7 píxeles y un bloque de pisos 20. A 14,5 era la mitad y no se distinguían. */
+const LANDSCAPE_ZOOM = 15.5
 /** El tiempo no cambia por recalcular la ruta: solo se vuelve a pedir si se ha ido lejos. */
 const WEATHER_AREA_M = 15_000
 
@@ -115,6 +117,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
         map.setLayoutProperty('satellite-imagery', 'visibility', previousSatelliteRef.current ? 'visible' : 'none')
       }
       leaveGodsEyeView(map)
+      relight(map)
       cameraRef.current?.follow(null)
       setGlobalStatus('Pulsa para ver el entorno desde el aire')
     }
@@ -194,7 +197,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
       credits?.removeAttribute('open')
     }, ATTRIBUTION_VISIBLE_MS)
     map.on('load', () => {
-      map.setLight({ anchor: 'map', color: '#fff1d5', intensity: 0.72, position: [1.25, 205, 48] })
       try {
         map.addSource('terrain-dem', {
           type: 'raster-dem',
@@ -238,17 +240,10 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
           layout: { visibility: 'none' },
           paint: { 'raster-opacity': 1 },
         }, firstRoad)
-        map.setSky({ 'sky-color': '#80b7d9', 'horizon-color': '#d9e8ed', 'fog-color': '#d9e8ed', 'horizon-fog-blend': .15 })
       } catch (error) {
         console.warn('[Relieve real]', error)
       }
-      if (map.getLayer('building-3d')) {
-        map.setPaintProperty('building-3d', 'fill-extrusion-color', [
-          'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8],
-          0, '#ddd8cf', 18, '#d0c7ba', 55, '#b8afa4', 140, '#9b958f',
-        ])
-        map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true)
-      }
+      installLandscape(map)
       labelInSpanish(map)
       installOsmFurniture(map)
       stopAdaptiveQuality = installAdaptiveQuality(map)
@@ -295,6 +290,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     const map = mapRef.current
     if (!map || !ready) return
     showRoute(map, route)
+    keepRouteClear(map, route)
     // En el fotograma siguiente ya se sabe si se está circulando con esta ruta o solo mirándola.
     const frame = requestAnimationFrame(() => {
       if (liveTelemetry.current.isPlaying || globalViewRef.current) return
@@ -320,6 +316,14 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
       controller.abort()
     }
   }, [route, ready, liveTelemetry])
+
+  useEffect(() => {
+    if (ready && mapRef.current) putNamesOnGround(mapRef.current, landscape && !globalView)
+  }, [ready, landscape, globalView])
+
+  useEffect(() => {
+    if (ready && mapRef.current) showPhoto(mapRef.current, satellite || globalView)
+  }, [ready, satellite, globalView])
 
   return (
     <div className={`cockpit-map-wrap${globalView ? ' cockpit-map-wrap--global' : ''}`} ref={wrapRef}>

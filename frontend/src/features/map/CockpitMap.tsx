@@ -5,8 +5,9 @@ import 'maplibre-gl/dist/maplibre-gl.css'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCamera } from './animateDriveMap'
+import { createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
-import { installOsmFurniture, loadRealOsmFurniture, routeBounds } from './OsmFurniture'
+import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
 import { applyMapWeather, installAdaptiveQuality, loadRealWeather } from './MapEnvironment'
 import { distanceBetween } from './route'
 import { installRouteLayers, showRoute } from './routeLayers'
@@ -36,11 +37,10 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
-  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carViews: HTMLElement[]; ground: HTMLElement; pinCar: HTMLElement } | null>(null)
+  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carCanvas: CarCanvas; ground: HTMLElement; pinCar: HTMLElement } | null>(null)
   const cameraRef = useRef<DriveCamera | null>(null)
   const memoryRef = useRef<CameraMemory>({ follow: false, manualZoom: null, playing: false })
   const weatherAtRef = useRef<Coordinate | null>(null)
-  const furnitureAreaRef = useRef<ReturnType<typeof routeBounds> | null>(null)
   const [ready, setReady] = useState(false)
   const [away, setAway] = useState(false)
   const [weather, setWeather] = useState('Tiempo real…')
@@ -149,14 +149,9 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     const ground = document.createElement('div')
     ground.className = 'cockpit-vehicle-pin__ground'
     for (const part of ['shadow', 'beam']) ground.appendChild(document.createElement('div')).className = `cockpit-vehicle-pin__${part}`
-    const carBody = document.createElement('div')
+    const carBody = document.createElement('canvas')
     carBody.className = 'cockpit-vehicle-pin__body'
-    const carViews = [0, 1].map(() => {
-      const view = document.createElement('div')
-      view.className = 'cockpit-vehicle-pin__sprite'
-      return view
-    })
-    carBody.append(...carViews)
+    const carCanvas = createCarCanvas(carBody)
     closeCar.append(ground, carBody)
     markerNode.append(markerBubble, markerTip, closeCar)
     const map = new maplibregl.Map({
@@ -187,7 +182,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     map.keyboard.disableRotation()
     mapRef.current = map
     const marker = createVehicleMarker(map, markerNode, DEMO_MAP_INITIAL_VIEW.center)
-    vehicleRef.current = { marker, car: closeCar, carViews, ground, pinCar: markerCar }
+    vehicleRef.current = { marker, car: closeCar, carCanvas, ground, pinCar: markerCar }
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
     const foldAttribution = window.setTimeout(() => {
       const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib')
@@ -259,7 +254,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     return () => {
       setReady(false)
       weatherAtRef.current = null
-      furnitureAreaRef.current = null
       window.clearTimeout(foldAttribution)
       if (globalRefreshRef.current !== null) window.clearInterval(globalRefreshRef.current)
       globalRefreshRef.current = null
@@ -268,6 +262,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
       photorealRef.current?.destroy()
       photorealRef.current = null
       marker.remove()
+      carCanvas.remove()
       vehicleRef.current = null
       map.remove()
       mapRef.current = null
@@ -312,15 +307,9 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
         if (!controller.signal.aborted) setWeather('Tiempo no disponible')
       })
     }
-    const area = furnitureAreaRef.current
-    const [south, west, north, east] = routeBounds(route, 0)
-    if (!area || south < area[0] || west < area[1] || north > area[2] || east > area[3]) {
-      loadRealOsmFurniture(map, route, controller.signal).then(() => {
-        furnitureAreaRef.current = routeBounds(route)
-      }).catch((error: unknown) => {
-        if (!controller.signal.aborted) console.warn('[Mobiliario OSM]', error)
-      })
-    }
+    loadRealOsmFurniture(map, route, controller.signal).catch((error: unknown) => {
+      if (!controller.signal.aborted) console.warn('[Mobiliario OSM]', error)
+    })
     return () => {
       cancelAnimationFrame(frame)
       controller.abort()

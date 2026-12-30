@@ -57,15 +57,15 @@ function setup() {
   const live = { current: pose(route, 100, { isPlaying: false, speedKph: 0 }) }
   const onAwayChange = vi.fn()
   const car = document.createElement('div')
-  const carViews = [document.createElement('div'), document.createElement('div')]
+  const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number) => void>() }
   const ground = document.createElement('div')
-  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carViews, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
+  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]
   const pointer = (type: string, pointerId: number, clientX: number, isPrimary = pointerId === 1) => {
     surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
   }
   document.body.append(surface)
-  return { map, view, live, memory, marker, node, car, carViews, ground, surface, setData, events, onAwayChange, start, carAt, pointer }
+  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, setData, events, onAwayChange, start, carAt, pointer }
 }
 
 function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
@@ -306,6 +306,19 @@ test('fuera de la ruta el coche va por donde dice el GPS, no por la línea azul'
   camera.stop()
 })
 
+test('mientras no se puede dibujar el coche se queda el círculo, y cambia solo en cuanto llega', () => {
+  const scene = setup()
+  scene.carCanvas.ready = false
+  const camera = scene.start()
+  drive(scene, 4, 100)
+  expect(scene.node.classList.contains('is-close')).toBe(false)
+  scene.carCanvas.ready = true
+  scene.carCanvas.onChange!()
+  expect(scene.node.classList.contains('is-close')).toBe(true)
+  camera.stop()
+  expect(scene.carCanvas.onChange).toBeNull()
+})
+
 test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y descansa en pausa', () => {
   const scene = setup()
   const camera = scene.start()
@@ -314,8 +327,11 @@ test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y desca
   drive(scene, 4, 100)
   expect(scene.node.classList.contains('is-close')).toBe(true)
   expect(scene.car.style.transform).toContain('scale(')
-  expect(scene.carViews[0].style.backgroundPosition).toMatch(/px/)
-  expect(scene.carViews.reduce((sum, { style }) => sum + Number(style.opacity), 0)).toBeCloseTo(1, 9)
+  // Se dibuja con la inclinación del mapa y del tamaño del recuadro de 160 px ya escalado.
+  const [relativeDeg, pitchDeg, sidePx] = scene.carCanvas.draw.mock.lastCall!
+  expect(relativeDeg).toBeCloseTo(Number(/rotate\(([-\d.e]+)deg/.exec(scene.ground.style.transform)![1]), 6)
+  expect(pitchDeg).toBe(scene.view.pitch)
+  expect(sidePx).toBeCloseTo(160 * Number(/scale\(([\d.]+)/.exec(scene.car.style.transform)![1]), 6)
   // Lo recorrido y la flecha del giro: como mucho cuatro veces por segundo cada uno.
   expect(scene.setData.mock.calls.length).toBeLessThanOrEqual(2 * 4 * 5)
   scene.live.current = { ...scene.live.current, isPlaying: false, speedKph: 0 }

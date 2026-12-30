@@ -1,348 +1,48 @@
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import { roadsideQuery, tileBoxes, tilesAlong } from './osmTiles'
+import { planRoadside, type OsmElement } from './roadside'
+import { metresToPixels } from './scale'
+import { PLATE_PX, addSignImages } from './signIcons'
+import { TreeLayer } from './treeLayer'
 import type { DriveRoute } from './types'
-
-type OsmTags = Record<string, string>
-
-interface OverpassElement {
-  id: number
-  type: string
-  lat?: number
-  lon?: number
-  tags?: OsmTags
-}
+import { projectOnRoute } from './vehicleMotion'
 
 interface OverpassResponse {
-  elements?: OverpassElement[]
+  elements?: OsmElement[]
+  /** Overpass responde 200 aunque se quede a medias: lo dice aquí. */
+  remark?: string
 }
 
-function iconCanvas(draw: (context: CanvasRenderingContext2D) => void): ImageData {
-  const canvas = document.createElement('canvas')
-  canvas.width = 112
-  canvas.height = 152
-  const context = canvas.getContext('2d')
-  if (!context) throw new Error('Canvas 2D no disponible')
-  context.scale(2, 2)
-  draw(context)
-  return context.getImageData(0, 0, canvas.width, canvas.height)
+/** Datos ya descargados, por casillas del mapa: al recalcular la ruta solo se piden las que faltan. */
+interface Batch {
+  tiles: ReadonlySet<string>
+  elements: OsmElement[]
 }
 
-function signPost(context: CanvasRenderingContext2D, top = 38): void {
-  context.save()
-  context.shadowColor = '#0009'
-  context.shadowBlur = 5
-  context.shadowOffsetY = 3
-  const post = context.createLinearGradient(24, 0, 32, 0)
-  post.addColorStop(0, '#69737a')
-  post.addColorStop(.45, '#e1e6e9')
-  post.addColorStop(1, '#535c62')
-  context.fillStyle = post
-  context.beginPath()
-  context.roundRect(25, top, 6, 34, 2)
-  context.fill()
-  context.restore()
+interface Furniture {
+  trees: TreeLayer
+  batches: Batch[]
+  peaks: OsmElement[]
+  arranged: boolean
 }
 
-function groundGlow(context: CanvasRenderingContext2D, color = '#65c8ff'): void {
-  context.save()
-  const glow = context.createRadialGradient(28, 70, 1, 28, 70, 21)
-  glow.addColorStop(0, `${color}70`)
-  glow.addColorStop(.55, `${color}24`)
-  glow.addColorStop(1, '#00000000')
-  context.fillStyle = glow
-  context.scale(1, .28)
-  context.beginPath()
-  context.arc(28, 248, 21, 0, Math.PI * 2)
-  context.fill()
-  context.restore()
-}
+/** En un viaje largo se carga lo de los próximos kilómetros y se renueva al avanzar. */
+const SECTION_M = 8_000
+const BEHIND_M = 600
+const RENEW_BEFORE_END_M = 3_000
+const CHECK_EVERY_MS = 4_000
+const RETRY_AFTER_MS = 30_000
+const KEPT_BATCHES = 4
 
-function gloss(context: CanvasRenderingContext2D, x: number, y: number, width: number): void {
-  const shine = context.createLinearGradient(x, y, x + width, y)
-  shine.addColorStop(0, '#ffffff00')
-  shine.addColorStop(.45, '#ffffff70')
-  shine.addColorStop(.62, '#ffffff18')
-  shine.addColorStop(1, '#ffffff00')
-  context.fillStyle = shine
-  context.fillRect(x, y, width, 3)
-}
+/** Ancho de la placa: las de la ruta, ensanchadas como las calles y el coche; las demás, bastante menores. */
+const OWN_PLATE_M = 3
+const SIDE_PLATE_M = 1.9
+/** Mínimo para reconocerlas de lejos, en píxeles. */
+const ownMinimum = (zoom: number) => zoom <= 15 ? 15 : zoom <= 16 ? 18 : zoom <= 17 ? 21 : 24
+const sideMinimum = () => 11
 
-function treeIcon(): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, '#5dff9a')
-    const trunk = context.createLinearGradient(23, 0, 32, 0)
-    trunk.addColorStop(0, '#4b2a18')
-    trunk.addColorStop(.5, '#9b6840')
-    trunk.addColorStop(1, '#382014')
-    context.fillStyle = trunk
-    context.beginPath()
-    context.roundRect(24, 36, 8, 35, 3)
-    context.fill()
-    const crown = context.createRadialGradient(22, 22, 3, 28, 29, 25)
-    crown.addColorStop(0, '#8cbd67')
-    crown.addColorStop(.55, '#477f49')
-    crown.addColorStop(1, '#245536')
-    context.fillStyle = crown
-    for (const [x, y, radius] of [[18, 31, 14], [37, 31, 14], [28, 17, 17], [28, 39, 16]] as const) {
-      context.beginPath()
-      context.arc(x, y, radius, 0, Math.PI * 2)
-      context.fill()
-    }
-    context.save()
-    context.globalAlpha = .52
-    context.fillStyle = '#c8ff9b'
-    context.beginPath()
-    context.arc(21, 15, 7, 0, Math.PI * 2)
-    context.fill()
-    context.restore()
-  })
-}
-
-function lampIcon(): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, '#ffd66c')
-    context.strokeStyle = '#41484d'
-    context.lineWidth = 4
-    context.lineCap = 'round'
-    context.beginPath()
-    context.moveTo(23, 70)
-    context.lineTo(23, 17)
-    context.quadraticCurveTo(23, 8, 36, 8)
-    context.stroke()
-    context.fillStyle = '#d9d5be'
-    context.beginPath()
-    context.roundRect(32, 6, 15, 8, 3)
-    context.fill()
-    const light = context.createRadialGradient(39, 14, 1, 39, 24, 25)
-    light.addColorStop(0, '#fff7b8b8')
-    light.addColorStop(.35, '#ffd75a3d')
-    light.addColorStop(1, '#ffd75a00')
-    context.fillStyle = light
-    context.beginPath()
-    context.moveTo(32, 12)
-    context.lineTo(47, 12)
-    context.lineTo(55, 54)
-    context.lineTo(19, 54)
-    context.closePath()
-    context.fill()
-  })
-}
-
-function trafficSignalIcon(): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, '#41ef8a')
-    signPost(context, 43)
-    context.save()
-    context.shadowColor = '#000b'
-    context.shadowBlur = 7
-    context.shadowOffsetY = 4
-    const body = context.createLinearGradient(15, 0, 42, 0)
-    body.addColorStop(0, '#0d1114')
-    body.addColorStop(.5, '#353d42')
-    body.addColorStop(1, '#090c0e')
-    context.fillStyle = body
-    context.beginPath()
-    context.roundRect(15, 2, 26, 47, 6)
-    context.fill()
-    context.restore()
-    for (const [color, y] of [['#ff3b35', 11], ['#ffc52e', 25], ['#35dc78', 39]] as const) {
-      context.fillStyle = '#080b0d'
-      context.beginPath()
-      context.arc(28, y, 7, 0, Math.PI * 2)
-      context.fill()
-      context.save()
-      context.shadowColor = color
-      context.shadowBlur = 8
-      context.fillStyle = color
-      context.beginPath()
-      context.arc(28, y, 4.5, 0, Math.PI * 2)
-      context.fill()
-      context.fillStyle = '#ffffffa8'
-      context.beginPath()
-      context.arc(26.5, y - 1.5, 1.2, 0, Math.PI * 2)
-      context.fill()
-      context.restore()
-    }
-    gloss(context, 17, 5, 22)
-  })
-}
-
-function cameraIcon(): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, '#64c8ff')
-    context.fillStyle = '#31383d'
-    context.fillRect(25, 37, 5, 34)
-    context.fillStyle = '#f2f5f7'
-    context.strokeStyle = '#29333a'
-    context.lineWidth = 3
-    context.beginPath()
-    context.roundRect(9, 10, 38, 30, 7)
-    context.fill()
-    context.stroke()
-    context.fillStyle = '#182129'
-    context.beginPath()
-    context.arc(29, 25, 9, 0, Math.PI * 2)
-    context.fill()
-    context.fillStyle = '#73c7ff'
-    context.beginPath()
-    context.arc(29, 25, 4, 0, Math.PI * 2)
-    context.fill()
-    context.fillStyle = '#eaffff'
-    context.beginPath()
-    context.arc(27, 23, 1.5, 0, Math.PI * 2)
-    context.fill()
-    context.fillStyle = '#ff4242'
-    context.shadowColor = '#ff4242'
-    context.shadowBlur = 7
-    context.beginPath()
-    context.arc(42, 16, 2, 0, Math.PI * 2)
-    context.fill()
-  })
-}
-
-function crossingIcon(): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, '#4da7ff')
-    context.save()
-    context.shadowColor = '#258dff'
-    context.shadowBlur = 10
-    context.fillStyle = '#ffffff'
-    context.strokeStyle = '#1768a9'
-    context.lineWidth = 4
-    context.beginPath()
-    context.moveTo(28, 3)
-    context.lineTo(51, 43)
-    context.lineTo(5, 43)
-    context.closePath()
-    context.fill()
-    context.stroke()
-    context.restore()
-    context.strokeStyle = '#1f2930'
-    context.lineWidth = 4
-    context.beginPath()
-    context.arc(28, 15, 4, 0, Math.PI * 2)
-    context.moveTo(28, 20)
-    context.lineTo(25, 31)
-    context.moveTo(26, 24)
-    context.lineTo(18, 29)
-    context.moveTo(25, 31)
-    context.lineTo(18, 38)
-    context.moveTo(25, 31)
-    context.lineTo(35, 38)
-    context.stroke()
-    gloss(context, 11, 8, 34)
-  })
-}
-
-function roadSignIcon(kind: string): ImageData {
-  return iconCanvas((context) => {
-    groundGlow(context, kind === 'stop' || kind === 'yield' ? '#ff4c4c' : '#ffffff')
-    signPost(context)
-    context.save()
-    context.shadowColor = '#000b'
-    context.shadowBlur = 7
-    context.shadowOffsetY = 4
-    if (kind === 'stop') {
-      context.fillStyle = '#d92727'
-      context.strokeStyle = '#fff'
-      context.lineWidth = 2
-      context.beginPath()
-      for (let index = 0; index < 8; index += 1) {
-        const angle = Math.PI / 8 + index * Math.PI / 4
-        const x = 28 + 18 * Math.cos(angle)
-        const y = 21 + 18 * Math.sin(angle)
-        if (index === 0) context.moveTo(x, y)
-        else context.lineTo(x, y)
-      }
-      context.closePath()
-      context.fill()
-      context.stroke()
-      context.fillStyle = '#fff'
-      context.font = '900 9px system-ui, sans-serif'
-      context.textAlign = 'center'
-      context.fillText('STOP', 28, 24)
-      gloss(context, 15, 9, 26)
-      context.restore()
-      return
-    }
-    if (kind === 'yield') {
-      context.fillStyle = '#fff'
-      context.strokeStyle = '#d92727'
-      context.lineWidth = 5
-      context.beginPath()
-      context.moveTo(9, 7)
-      context.lineTo(47, 7)
-      context.lineTo(28, 42)
-      context.closePath()
-      context.fill()
-      context.stroke()
-      gloss(context, 14, 10, 28)
-      context.restore()
-      return
-    }
-    const speed = kind.replace('speed-', '')
-    context.fillStyle = '#fff'
-    context.strokeStyle = '#d92727'
-    context.lineWidth = 5
-    context.beginPath()
-    context.arc(28, 22, 19, 0, Math.PI * 2)
-    context.fill()
-    context.stroke()
-    context.restore()
-    context.fillStyle = '#15191d'
-    context.font = '900 16px system-ui, sans-serif'
-    context.textAlign = 'center'
-    context.fillText(speed, 28, 28)
-    gloss(context, 14, 10, 28)
-  })
-}
-
-function signIcon(tags: OsmTags): string | undefined {
-  if (tags.highway === 'traffic_signals') return 'signal'
-  if (tags.highway === 'speed_camera') return 'camera'
-  if (tags.highway === 'crossing') return 'crossing'
-  if (tags.highway === 'stop') return 'stop'
-  if (tags.highway === 'give_way') return 'yield'
-  const speed = tags.traffic_sign?.match(/(?:20|30|40|50|60|70|80|90|100|120)(?!\d)/)?.[0]
-  return speed ? `speed-${speed}` : undefined
-}
-
-// Navigation badges: a consistent silhouette, large pictogram and a short label.
-// The traffic-light pictogram marks a location, not a live signal state.
-function navigationBadge(source: ImageData, label: string, accent: string): ImageData {
-  const canvas = document.createElement('canvas')
-  canvas.width = 144
-  canvas.height = 176
-  const context = canvas.getContext('2d')!
-  const pictogram = document.createElement('canvas')
-  pictogram.width = source.width
-  pictogram.height = source.height
-  pictogram.getContext('2d')!.putImageData(source, 0, 0)
-  context.scale(2, 2)
-  context.shadowColor = '#00000090'
-  context.shadowBlur = 8
-  context.shadowOffsetY = 3
-  context.fillStyle = '#0b1c2b'
-  context.strokeStyle = accent
-  context.lineWidth = 2
-  context.beginPath()
-  context.roundRect(5, 4, 62, 70, 14)
-  context.fill()
-  context.stroke()
-  context.shadowBlur = 0
-  context.shadowOffsetY = 0
-  context.fillStyle = accent
-  context.beginPath()
-  context.moveTo(29, 74)
-  context.lineTo(36, 84)
-  context.lineTo(43, 74)
-  context.fill()
-  context.drawImage(pictogram, 0, 0, 112, 100, 8, 8, 56, 50)
-  context.fillStyle = '#ffffff'
-  context.font = '800 8px system-ui, sans-serif'
-  context.textAlign = 'center'
-  context.fillText(label, 36, 67)
-  return context.getImageData(0, 0, 144, 176)
-}
+const furniture = new WeakMap<MapLibreMap, Furniture>()
+const emptyCollection = { type: 'FeatureCollection' as const, features: [] }
 
 export function routeBounds(route: DriveRoute, buffer = .006): [number, number, number, number] {
   const longitudes = route.points.map((point) => point.coordinate[0])
@@ -355,56 +55,47 @@ export function routeBounds(route: DriveRoute, buffer = .006): [number, number, 
   ]
 }
 
-function evenlyLimit<T>(items: T[], limit: number): T[] {
-  if (items.length <= limit) return items
-  const step = items.length / limit
-  return Array.from({ length: limit }, (_, index) => items[Math.floor(index * step)])
+/** De cerca, metros de verdad; de lejos, lo justo para reconocerla. */
+export function plateSize(metres: number, latitude: number, minimumPx: (zoom: number) => number): ExpressionSpecification {
+  const stops = [14, 15, 16, 17, 18, 19, 20, 21, 22].flatMap((zoom) => [zoom, Number((Math.max(minimumPx(zoom), metresToPixels(metres, zoom, latitude)) / PLATE_PX).toFixed(3))])
+  return ['interpolate', ['exponential', 2], ['zoom'], ...stops] as unknown as ExpressionSpecification
 }
 
 export function installOsmFurniture(map: MapLibreMap): void {
-  const images: Record<string, ImageData> = {
-    'osm-tree': treeIcon(),
-    'osm-lamp': lampIcon(),
-    'osm-signal': trafficSignalIcon(),
-    'osm-camera': cameraIcon(),
-    'osm-crossing': crossingIcon(),
-    'osm-stop': roadSignIcon('stop'),
-    'osm-yield': roadSignIcon('yield'),
-  }
-  for (const speed of [20, 30, 40, 50, 60, 70, 80, 90, 100, 120]) {
-    images[`osm-speed-${speed}`] = roadSignIcon(`speed-${speed}`)
-  }
-  const labels: Record<string, [string, string]> = {
-    'osm-signal': ['SEMÁFORO', '#ffcf59'],
-    'osm-camera': ['RADAR', '#60d5ff'],
-    'osm-crossing': ['PEATONES', '#70b6ff'],
-    'osm-stop': ['STOP', '#ff7272'],
-    'osm-yield': ['CEDA', '#ff9470'],
-  }
-  for (const [name, image] of Object.entries(images)) {
-    const badge = labels[name] ?? (name.startsWith('osm-speed-') ? ['km/h', '#ff7272'] : undefined)
-    if (badge) images[name] = navigationBadge(image, badge[0], badge[1])
-  }
-  for (const [name, image] of Object.entries(images)) {
-    if (!map.hasImage(name)) map.addImage(name, image, { pixelRatio: 2 })
-  }
+  addSignImages(map)
+  map.addSource('osm-road-furniture', { type: 'geojson', data: emptyCollection })
+  map.addLayer({
+    id: 'osm-zebras', type: 'fill', source: 'osm-road-furniture', minzoom: 17,
+    filter: ['==', ['get', 'kind'], 'zebra'],
+    paint: { 'fill-color': '#ffffff', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 17, 0, 17.6, .92] },
+  })
+  const trees = new TreeLayer('osm-trees')
+  map.addLayer(trees)
+  furniture.set(map, { trees, batches: [], peaks: [], arranged: false })
+  // Si la tablet reinicia la tarjeta gráfica, MapLibre rehace sus capas, pero no las propias.
+  map.on('webglcontextlost', () => trees.forget())
+  map.on('webglcontextrestored', () => {
+    map.once('styledata', () => { if (!map.getLayer(trees.id)) map.addLayer(trees, map.getLayer('building-3d') ? 'building-3d' : undefined) })
+  })
 
-  const empty = { type: 'FeatureCollection' as const, features: [] }
-  map.addSource('osm-road-furniture', { type: 'geojson', data: empty })
+  const signs = {
+    type: 'symbol' as const, source: 'osm-road-furniture',
+    layout: {
+      'icon-image': ['step', ['zoom'], ['concat', 'osm-', ['get', 'icon']], 20, ['concat', 'osm-', ['get', 'icon'], '-cerca']] as unknown as ExpressionSpecification,
+      'icon-anchor': 'bottom' as const, 'icon-allow-overlap': false, 'icon-padding': 0,
+      'symbol-sort-key': ['get', 'rank'] as unknown as ExpressionSpecification,
+      'icon-pitch-alignment': 'viewport' as const, 'icon-rotation-alignment': 'viewport' as const,
+    },
+  }
+  // Las de otras calles, pequeñas y apagadas, y solo muy de cerca.
   map.addLayer({
-    id: 'osm-trees', type: 'symbol', source: 'osm-road-furniture', minzoom: 16,
-    filter: ['==', ['get', 'kind'], 'tree'],
-    layout: { 'icon-image': 'osm-tree', 'icon-anchor': 'bottom', 'icon-size': ['interpolate', ['linear'], ['zoom'], 16, .5, 19.5, 1, 21, 1.35], 'icon-allow-overlap': false, 'icon-padding': 3, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' },
+    ...signs, id: 'osm-side-signs', minzoom: 18.4, filter: ['all', ['==', ['get', 'kind'], 'sign'], ['!', ['get', 'own']]],
+    paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 18.4, 0, 18.8, .7] },
   })
   map.addLayer({
-    id: 'osm-lamps', type: 'symbol', source: 'osm-road-furniture', minzoom: 16.5,
-    filter: ['==', ['get', 'kind'], 'lamp'],
-    layout: { 'icon-image': 'osm-lamp', 'icon-anchor': 'bottom', 'icon-size': ['interpolate', ['linear'], ['zoom'], 16.5, .48, 19.5, .9, 21, 1.2], 'icon-allow-overlap': false, 'icon-padding': 5, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' },
-  })
-  map.addLayer({
-    id: 'osm-signs', type: 'symbol', source: 'osm-road-furniture', minzoom: 14,
-    filter: ['==', ['get', 'kind'], 'sign'],
-    layout: { 'icon-image': ['concat', 'osm-', ['get', 'icon']], 'icon-anchor': 'bottom', 'icon-size': ['interpolate', ['linear'], ['zoom'], 14, .55, 16, .72, 18, .9, 19.5, 1, 21, 1.1], 'icon-allow-overlap': false, 'icon-padding': 6, 'icon-pitch-alignment': 'viewport', 'icon-rotation-alignment': 'viewport' },
+    ...signs, id: 'osm-signs', minzoom: 15.5, filter: ['all', ['==', ['get', 'kind'], 'sign'], ['get', 'own']],
+    // Los pasos de peatones son muchos: no salen hasta estar a escala de calle.
+    paint: { 'icon-opacity': ['interpolate', ['linear'], ['zoom'], 15, 0, 16, ['case', ['==', ['get', 'icon'], 'crossing'], 0, 1], 17, 1] },
   })
   map.addLayer({
     id: 'osm-peaks', type: 'symbol', source: 'osm-road-furniture', minzoom: 10, maxzoom: 17.8,
@@ -419,12 +110,39 @@ export function installOsmFurniture(map: MapLibreMap): void {
   })
 }
 
-export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, signal: AbortSignal): Promise<number> {
-  const [south, west, north, east] = routeBounds(route)
-  const bbox = `${south},${west},${north},${east}`
-  const [peakSouth, peakWest, peakNorth, peakEast] = routeBounds(route, .08)
-  const peakBbox = `${peakSouth},${peakWest},${peakNorth},${peakEast}`
-  const query = `[out:json][timeout:22];(node["natural"="tree"](${bbox});node["highway"="street_lamp"](${bbox});node["highway"~"^(traffic_signals|stop|give_way|crossing|speed_camera)$"](${bbox});node["traffic_sign"](${bbox});node["natural"="peak"]["name"](${peakBbox}););out body 2200;`
+/** Tamaños para esta latitud y cada cosa en su altura: las franjas sobre la ruta y los árboles tras los edificios. */
+function arrange(map: MapLibreMap, state: Furniture, latitude: number): void {
+  if (state.arranged || !map.getLayer('osm-signs')) return
+  state.arranged = true
+  map.setLayoutProperty('osm-signs', 'icon-size', plateSize(OWN_PLATE_M, latitude, ownMinimum))
+  map.setLayoutProperty('osm-side-signs', 'icon-size', plateSize(SIDE_PLATE_M, latitude, sideMinimum))
+  const buildings = map.getLayer('building-3d') ? 'building-3d' : undefined
+  if (!buildings) return
+  if (map.getLayer('osm-zebras')) map.moveLayer('osm-zebras', map.getLayer('next-maneuver-casing') ? 'next-maneuver-casing' : buildings)
+  if (map.getLayer('osm-trees')) map.moveLayer('osm-trees', buildings)
+}
+
+/** Pinta lo que se sepa de este tramo de la ruta. */
+function show(map: MapLibreMap, { trees, batches, peaks }: Furniture, route: DriveRoute, fromM: number, toM: number): number {
+  const elements = new Map<string, OsmElement>()
+  for (const batch of batches) for (const element of batch.elements) elements.set(`${element.type}${element.id}`, element)
+  const roadside = planRoadside([...elements.values()], route, fromM, toM)
+  trees.set(roadside.trees, roadside.lamps)
+  const features = [
+    ...roadside.signs.map(({ coordinate, ...properties }) => ({ type: 'Feature' as const, properties: { kind: 'sign', ...properties }, geometry: { type: 'Point' as const, coordinates: [...coordinate] } })),
+    ...roadside.zebras.map((stripes) => ({ type: 'Feature' as const, properties: { kind: 'zebra' }, geometry: { type: 'MultiPolygon' as const, coordinates: stripes.map((ring) => [ring.map((corner) => [...corner])]) } })),
+    ...peaks.flatMap(({ lat, lon, tags }) => {
+      if (lat === undefined || lon === undefined || !tags?.name) return []
+      const elevation = tags.ele?.match(/-?\d+(?:\.\d+)?/)?.[0]
+      return [{ type: 'Feature' as const, properties: { kind: 'peak', name: tags.name, ...(elevation ? { elevation } : {}) }, geometry: { type: 'Point' as const, coordinates: [lon, lat] } }]
+    }),
+  ]
+  const source = map.getSource('osm-road-furniture') as GeoJSONSource | undefined
+  source?.setData({ type: 'FeatureCollection', features })
+  return features.length + roadside.trees.length + roadside.lamps.length
+}
+
+async function download(query: string, signal: AbortSignal): Promise<{ elements: OsmElement[]; complete: boolean }> {
   const hosted = window.location.hostname.endsWith('.github.io')
   const response = await fetch(hosted ? 'https://overpass-api.de/api/interpreter' : '/osm-overpass', {
     method: 'POST',
@@ -433,38 +151,60 @@ export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, 
     signal,
   })
   if (!response.ok) throw new Error(`Overpass respondió ${response.status}`)
-  const data = await response.json() as OverpassResponse
-  const parsedFeatures = (data.elements ?? []).flatMap((element) => {
-    if (element.type !== 'node' || element.lat === undefined || element.lon === undefined) return []
-    const tags = element.tags ?? {}
-    let kind: 'tree' | 'lamp' | 'sign' | 'peak'
-    let icon: string
-    if (tags.natural === 'peak' && tags.name) {
-      kind = 'peak'
-      icon = 'peak'
-    } else if (tags.natural === 'tree') {
-      kind = 'tree'
-      icon = 'tree'
-    } else if (tags.highway === 'street_lamp') {
-      kind = 'lamp'
-      icon = 'lamp'
-    } else {
-      const resolvedIcon = signIcon(tags)
-      if (!resolvedIcon) return []
-      kind = 'sign'
-      icon = resolvedIcon
+  const { elements, remark } = await response.json() as OverpassResponse
+  if (remark && !elements?.length) throw new Error('Overpass no terminó la consulta')
+  return { elements: elements ?? [], complete: !remark }
+}
+
+/**
+ * Señales, pasos de peatones, árboles y farolas reales de OSM junto a la ruta. Conviene llamarla con cada
+ * ruta nueva, también al recalcular: qué señales son para el conductor depende de por dónde va.
+ */
+export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, signal: AbortSignal): Promise<number> {
+  const state = furniture.get(map)
+  if (!state) return 0
+  arrange(map, state, route.points[0].coordinate[1])
+
+  let shown = [0, 0]
+  const loadFrom = async (startM: number): Promise<number> => {
+    const [fromM, toM] = [startM - BEHIND_M, startM + SECTION_M]
+    const known = new Set(state.batches.flatMap(({ tiles }) => [...tiles]))
+    const missing = new Set([...tilesAlong(route, fromM, toM)].filter((tile) => !known.has(tile)))
+    if (missing.size) {
+      // Mientras llega lo que falta, lo que ya había se recoloca para esta ruta.
+      if (state.batches.length) show(map, state, route, fromM, toM)
+      const { elements, complete } = await download(roadsideQuery(tileBoxes(missing), state.peaks.length ? undefined : routeBounds(route, .08).map((value) => value.toFixed(3)).join(',')), signal)
+      if (signal.aborted) return 0
+      const peaks = elements.filter(({ tags }) => tags?.natural === 'peak')
+      if (peaks.length) state.peaks = peaks
+      state.batches = [...state.batches, { tiles: complete ? missing : new Set<string>(), elements: elements.filter(({ tags }) => tags?.natural !== 'peak') }].slice(-KEPT_BATCHES)
     }
-    const elevation = tags.ele?.match(/-?\d+(?:\.\d+)?/)?.[0]
-    return [{ type: 'Feature' as const, id: element.id, properties: { kind, icon, name: tags.name ?? '', ...(elevation ? { elevation } : {}) }, geometry: { type: 'Point' as const, coordinates: [element.lon, element.lat] } }]
-  })
-  // Los elementos siguen siendo reales de OSM, pero evitamos saturar la GPU
-  // de la tablet cuando una zona contiene miles de árboles o farolas.
-  const signs = parsedFeatures.filter(({ properties }) => properties.kind === 'sign')
-  const lamps = evenlyLimit(parsedFeatures.filter(({ properties }) => properties.kind === 'lamp'), 250)
-  const trees = evenlyLimit(parsedFeatures.filter(({ properties }) => properties.kind === 'tree'), 500)
-  const peaks = evenlyLimit(parsedFeatures.filter(({ properties }) => properties.kind === 'peak'), 80)
-  const features = [...trees, ...lamps, ...signs, ...peaks]
-  const source = map.getSource('osm-road-furniture') as GeoJSONSource | undefined
-  if (source) source.setData({ type: 'FeatureCollection', features })
-  return features.length
+    const count = show(map, state, route, fromM, toM)
+    shown = [fromM, toM]
+    return count
+  }
+
+  let alongM = 0
+  let busyUntil = Number.POSITIVE_INFINITY
+  const timer = window.setInterval(() => {
+    if (performance.now() < busyUntil || document.hidden) return
+    const { lng, lat } = map.getCenter()
+    const { distanceM, offsetM } = projectOnRoute(route.points, [lng, lat], alongM)
+    if (offsetM < 300) alongM = distanceM
+    const [fromM, toM] = shown
+    // Hacia atrás solo pasa al repetir la demo o al mirar otra parte de la ruta con el dedo.
+    if ((toM >= route.distanceM || alongM < toM - RENEW_BEFORE_END_M) && alongM >= fromM) return
+    busyUntil = Number.POSITIVE_INFINITY
+    loadFrom(alongM).then(() => { busyUntil = 0 }, () => { busyUntil = performance.now() + RETRY_AFTER_MS })
+  }, CHECK_EVERY_MS)
+  signal.addEventListener('abort', () => window.clearInterval(timer), { once: true })
+  try {
+    const count = await loadFrom(0)
+    busyUntil = 0
+    return count
+  } catch (error) {
+    // Sin cobertura o con Overpass saturado se vuelve a intentar solo.
+    busyUntil = performance.now() + RETRY_AFTER_MS
+    throw error
+  }
 }

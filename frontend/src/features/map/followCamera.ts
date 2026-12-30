@@ -53,8 +53,11 @@ export function blendCamera(from: CameraPose, to: CameraPose, progress: number):
 
 /** Vistas del coche dando la vuelta entera, cada una 5° más a la derecha. */
 export const CAR_FRAMES = 72
-/** Inclinación con la que se hizo esa imagen. */
-const CAR_PITCH_DEG = 50
+/** Inclinación con la que se hicieron esas vistas: la que lleva el mapa circulando por ciudad. */
+export const CAR_PITCH_DEG = 58
+/** Más allá, las vistas no enseñan lo que habría que ver y el coche saldría estirado. */
+const MIN_CAR_PITCH_DEG = 35
+const MAX_CAR_PITCH_DEG = 66
 
 const radians = (degrees: number) => degrees * Math.PI / 180
 const degrees = (angle: number) => angle * 180 / Math.PI
@@ -63,24 +66,34 @@ const directionOnScreen = (facingDeg: number, pitchDeg: number) => degrees(Math.
 
 export interface CarView {
   frame: number
-  /** Lo que hay que girar esa vista para que apunte justo hacia donde va el coche. */
+  /** Lo que hay que girar sobre el suelo el coche de esa vista para que apunte justo hacia donde va. */
   turnDeg: number
-  opacity: number
 }
 
-/**
- * Qué cara del coche se ve. Con el mapa inclinado, una calle a 45° se ve a unos 60° en la pantalla. Se
- * dibujan las dos vistas más cercanas y se funde una en la otra: al girar no se nota el cambio.
- */
-export function carOnScreen(relativeDeg: number, pitchDeg: number): { directionDeg: number; views: [CarView, CarView] } {
-  const directionDeg = directionOnScreen(relativeDeg, pitchDeg)
+export interface CarOnScreen {
+  /** Hacia dónde apunta en la pantalla. Con el mapa inclinado, una calle a 45° se ve a unos 60°. */
+  directionDeg: number
+  pitchDeg: number
+  /** Lo que se endereza en la pantalla si el mapa está más tumbado de lo que admiten las vistas. */
+  leanDeg: number
+  views: [CarView, CarView]
+  /** Cuánto hay de la segunda vista, de 0 a 1. */
+  mixing: number
+}
+
+/** Qué cara del coche se ve: las dos vistas vecinas y cuánto hay de cada una. */
+export function carOnScreen(relativeDeg: number, mapPitchDeg: number): CarOnScreen {
   const step = 360 / CAR_FRAMES
-  const facing = degrees(Math.atan2(Math.sin(radians(directionDeg)) * Math.cos(radians(CAR_PITCH_DEG)), Math.cos(radians(directionDeg)))) / step
-  // Las centésimas evitan que en recta, a 0° clavados, el redondeo elija la vista anterior.
-  const first = Math.floor(facing + 1e-6)
-  const second = clamp((facing - first - .5) * 2 + .5, 0, 1)
-  const view = (index: number, opacity: number): CarView => ({
-    frame: (index + CAR_FRAMES) % CAR_FRAMES, turnDeg: angleBetween(directionOnScreen(index * step, CAR_PITCH_DEG), directionDeg), opacity,
-  })
-  return { directionDeg, views: [view(first, 1 - second), view(first + 1, second)] }
+  // Las millonésimas evitan que en recta, a 0° clavados, el redondeo elija la vista anterior.
+  const first = Math.floor(relativeDeg / step + 1e-6)
+  const turnDeg = relativeDeg - first * step
+  const frame = (index: number) => (index % CAR_FRAMES + CAR_FRAMES) % CAR_FRAMES
+  const directionDeg = directionOnScreen(relativeDeg, mapPitchDeg)
+  const pitchDeg = clamp(mapPitchDeg, MIN_CAR_PITCH_DEG, MAX_CAR_PITCH_DEG)
+  return {
+    directionDeg, pitchDeg,
+    leanDeg: angleBetween(directionOnScreen(relativeDeg, pitchDeg), directionDeg),
+    views: [{ frame: frame(first), turnDeg }, { frame: frame(first + 1), turnDeg: turnDeg - step }],
+    mixing: clamp(turnDeg / step, 0, 1),
+  }
 }

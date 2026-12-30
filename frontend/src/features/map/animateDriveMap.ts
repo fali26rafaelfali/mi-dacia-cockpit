@@ -1,5 +1,5 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { CAR_BODY_PX, needsSharpCar, paintCarView } from './carView'
+import { CAR_BODY_PX, CAR_FRAME_PX, type CarCanvas } from './carView'
 import { drivePath } from './drivePath'
 import { autoZoom, blendCamera, carOnScreen, pitchForZoom, type CameraPose } from './followCamera'
 import { updateNextManeuver } from './Maneuvers3D'
@@ -61,9 +61,9 @@ export interface DriveCamera {
 export interface DriveMapOptions {
   map: MapLibreMap
   marker: VehicleMarker
-  /** Coche visto de cerca, sus dos vistas que se funden al girar y lo que va pintado en el suelo: sombra y faros. */
+  /** Coche visto de cerca, el lienzo donde se dibuja y lo que va pintado en el suelo: sombra y faros. */
   car: HTMLElement
-  carViews: readonly HTMLElement[]
+  carCanvas: Pick<CarCanvas, 'ready' | 'draw' | 'onChange'>
   ground: HTMLElement
   /** Coche dentro del círculo, para ver el mapa de lejos. */
   pinCar: HTMLElement
@@ -99,7 +99,7 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
 const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
 /** Un único reloj visual para coche y cámara, independiente de los renders de React. */
-export function animateDriveMap({ map, marker, car, carViews, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
+export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
   const { points } = route
   const path = drivePath(route)
   const lane = laneMeasures(points[0].coordinate[1])
@@ -186,12 +186,13 @@ export function animateDriveMap({ map, marker, car, carViews, ground, pinCar, ro
     const mapZoom = map.getZoom()
     // Histéresis para que pin/coche no parpadeen cerca del umbral.
     closeView = closeView ? mapZoom >= 15.4 : mapZoom >= 15.5
-    node.classList.toggle('is-close', closeView)
+    // Mientras se carga el coche se queda el círculo.
+    node.classList.toggle('is-close', closeView && carCanvas.ready)
     const relative = heading - map.getBearing()
-    const { directionDeg, views } = carOnScreen(relative, map.getPitch())
-    const bodyWidthPx = lane.carWidthPx(mapZoom)
-    car.style.transform = `translateY(50%) scale(${bodyWidthPx / CAR_BODY_PX})`
-    views.forEach((view, index) => paintCarView(carViews[index], view, closeView && needsSharpCar(bodyWidthPx)))
+    const { directionDeg } = carOnScreen(relative, map.getPitch())
+    const scale = lane.carWidthPx(mapZoom) / CAR_BODY_PX
+    car.style.transform = `translateY(50%) scale(${scale})`
+    if (closeView) carCanvas.draw(relative, map.getPitch(), CAR_FRAME_PX * scale * (window.devicePixelRatio || 1))
     ground.style.transform = `scaleY(${Math.cos(map.getPitch() * Math.PI / 180)}) rotate(${relative}deg)`
     pinCar.style.transform = `rotate(${directionDeg}deg)`
   }
@@ -383,6 +384,7 @@ export function animateDriveMap({ map, marker, car, carViews, ground, pinCar, ro
   const doubleClick = () => zoomBy(1)
 
   setNativeZoom(!memory.follow)
+  carCanvas.onChange = present
   map.on('move', present)
   map.on('dragstart', drag)
   surface.addEventListener('wheel', wheel, { passive: false })
@@ -405,6 +407,7 @@ export function animateDriveMap({ map, marker, car, carViews, ground, pinCar, ro
     stop: () => {
       cancelAnimationFrame(frame)
       memory.vehicle = { position: shown, heading }
+      carCanvas.onChange = null
       map.off('move', present)
       map.off('dragstart', drag)
       surface.removeEventListener('wheel', wheel)

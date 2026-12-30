@@ -34,8 +34,8 @@ test('la vuelta al coche empieza en la vista actual, acaba en él y gira por el 
 })
 
 test('el coche apunta igual que la calle también con el mapa inclinado', () => {
-  expect(carOnScreen(0, 58).directionDeg).toBe(0)
-  expect(carOnScreen(0, 58).views[0]).toEqual({ frame: 0, turnDeg: 0, opacity: 1 })
+  expect(carOnScreen(0, 58)).toMatchObject({ directionDeg: 0, leanDeg: 0, mixing: 0 })
+  expect(carOnScreen(0, 58).views[0]).toEqual({ frame: 0, turnDeg: 0 })
   expect(carOnScreen(90, 58).directionDeg).toBeCloseTo(90, 6)
   expect(carOnScreen(-90, 58).directionDeg).toBeCloseTo(-90, 6)
   // Una calle a 45° sobre el suelo se ve mucho más tumbada con esta inclinación.
@@ -43,27 +43,36 @@ test('el coche apunta igual que la calle también con el mapa inclinado', () => 
   expect(carOnScreen(45, 0).directionDeg).toBeCloseTo(45, 6)
 })
 
-test('al girar se ve la cara del coche que toca y una vista se funde con la siguiente, sin saltos', () => {
-  const strongest = (angle: number, pitch = 58) => carOnScreen(angle, pitch).views.reduce((a, b) => b.opacity > a.opacity ? b : a)
-  // De espaldas, de lado hacia la derecha, de frente y de lado hacia la izquierda.
-  expect([0, 90, 180, 270].map((angle) => strongest(angle).frame)).toEqual([0, CAR_FRAMES / 4, CAR_FRAMES / 2, CAR_FRAMES * 3 / 4])
+test('de espaldas, de lado y de frente se ve la cara que toca', () => {
+  expect([0, 90, 180, 270].map((angle) => carOnScreen(angle, 58).views[0].frame)).toEqual([0, CAR_FRAMES / 4, CAR_FRAMES / 2, CAR_FRAMES * 3 / 4])
+})
+
+test('al girar, una vista se funde con la siguiente sin saltos y las dos apuntan a donde va el coche', () => {
+  const step = 360 / CAR_FRAMES
   for (const pitch of [0, 35, 50, 58, 72]) {
     let previous = new Map<number, number>()
     for (let angle = -360; angle <= 360; angle += .25) {
-      const { directionDeg, views } = carOnScreen(angle, pitch)
-      expect(views[0].opacity + views[1].opacity).toBeCloseTo(1, 9)
+      const { directionDeg, pitchDeg, leanDeg, views, mixing } = carOnScreen(angle, pitch)
       for (const { frame, turnDeg } of views) {
         expect(Number.isInteger(frame) && frame >= 0 && frame < CAR_FRAMES).toBe(true)
-        // Las dos apuntan justo hacia donde va el coche: la vista se hizo con 50° de inclinación y se gira lo que falte.
-        const facing = frame * 2 * Math.PI / CAR_FRAMES
-        const drawn = Math.atan2(Math.sin(facing), Math.cos(facing) * Math.cos(50 * Math.PI / 180)) * 180 / Math.PI + turnDeg
-        expect(angleBetween(drawn, directionDeg)).toBeCloseTo(0, 6)
-        expect(Math.abs(turnDeg)).toBeLessThan(8.5)
+        expect(angleBetween(frame * step + turnDeg, angle)).toBeCloseTo(0, 6)
+        // Deformar una vista más de un paso enseñaría partes del coche que en ella no se ven.
+        expect(Math.abs(turnDeg)).toBeLessThanOrEqual(step + 1e-4)
       }
+      const relative = angle * Math.PI / 180
+      const drawn = Math.atan2(Math.sin(relative), Math.cos(relative) * Math.cos(pitchDeg * Math.PI / 180)) * 180 / Math.PI
+      expect(angleBetween(drawn + leanDeg, directionDeg)).toBeCloseTo(0, 6)
       // Ninguna vista aparece ni desaparece de golpe.
-      const current = new Map(views.map(({ frame, opacity }) => [frame, opacity]))
-      if (previous.size) for (const frame of new Set([...previous.keys(), ...current.keys()])) expect(Math.abs((current.get(frame) ?? 0) - (previous.get(frame) ?? 0))).toBeLessThan(.35)
+      const current = new Map([[views[0].frame, 1 - mixing], [views[1].frame, mixing]])
+      if (previous.size) for (const frame of new Set([...previous.keys(), ...current.keys()])) expect(Math.abs((current.get(frame) ?? 0) - (previous.get(frame) ?? 0))).toBeLessThan(.06)
       previous = current
     }
   }
+})
+
+test('con el mapa muy tumbado el coche no se estira: se queda en una inclinación que sus vistas admiten', () => {
+  expect(carOnScreen(20, 58)).toMatchObject({ pitchDeg: 58, leanDeg: 0 })
+  expect(carOnScreen(20, 72).pitchDeg).toBeLessThan(70)
+  expect(carOnScreen(20, 72).leanDeg).toBeGreaterThan(3)
+  expect(carOnScreen(0, 72).leanDeg).toBe(0)
 })

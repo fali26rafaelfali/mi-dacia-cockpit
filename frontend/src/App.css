@@ -246,7 +246,7 @@
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__bubble{transform:scale(.7)}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__close-car{opacity:1}
 /* Los faros alumbran el suelo por delante del morro, hacia donde apunta el coche. */
-.cockpit-vehicle-pin__beam{position:absolute;bottom:50%;left:50%;display:none;width:190px;height:400px;margin-left:-95px;background:linear-gradient(0deg,#fff1ae00 13%,#fff4c4b8 17%,#fff1ae5c 48%,#fff1ae00 98%);clip-path:polygon(36% 85%,64% 85%,100% 0,0 0);transform-origin:50% 100%}
+.cockpit-vehicle-pin__beam{position:absolute;bottom:50%;left:50%;display:none;width:250px;height:620px;margin-left:-125px;background:linear-gradient(0deg,#fff1ae00 8.4%,#fff4c4c4 11%,#fff1ae70 42%,#fff1ae00 98%);clip-path:polygon(39.4% 90.3%,60.6% 90.3%,100% 0,0 0);transform-origin:50% 100%}
 .cockpit-map-wrap--night .cockpit-vehicle-pin__beam{display:block}
 
 /* ---------- Dentro del coche ----------

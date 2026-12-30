@@ -118,7 +118,7 @@
 .cockpit-header__time{font-size:26px;font-weight:600;letter-spacing:-.01em}
 
 /* ---------- Distribución ---------- */
-.cockpit-main{display:grid;grid-template-columns:clamp(230px,21vw,290px) minmax(0,1fr) clamp(280px,26vw,350px);gap:var(--gap);padding:var(--gap)}
+.cockpit-main{position:relative;display:grid;grid-template-columns:clamp(230px,21vw,290px) minmax(0,1fr) clamp(280px,26vw,350px);gap:var(--gap);padding:var(--gap)}
 .cockpit-left-rail,.cockpit-right-rail{display:flex;flex-direction:column;gap:var(--gap);min-width:0}
 .cockpit-left-rail{padding:var(--gap);border:1px solid var(--line);border-radius:20px;background:var(--surface)}
 .cockpit-route-select-button{display:flex;align-items:center;gap:9px;min-height:46px;padding:0 13px;border:1px solid var(--line);border-radius:14px;background:var(--surface-2);color:var(--text);font-size:13.5px;font-weight:600}
@@ -174,9 +174,7 @@
 .cockpit-shell .cockpit-map-wrap--night:after{background:linear-gradient(180deg,#02071344 20%,#030912a0 100%)}
 .cockpit-shell .cockpit-map-wrap--global:after{background:radial-gradient(circle at 50% 38%,transparent 38%,#03101b52 75%,#02070d99 100%)}
 .cockpit-map-wrap:before{content:"";position:absolute;z-index:1;inset:0;pointer-events:none;opacity:0;transition:opacity .5s ease}
-.cockpit-map-wrap--wet:before{opacity:.34;background:repeating-linear-gradient(105deg,transparent 0 21px,#cbe8ff2b 22px 23px,transparent 24px 44px);animation:cockpit-rain .8s linear infinite}
 .cockpit-map-wrap--fog:before{opacity:.38;background:linear-gradient(180deg,#d4d7d6aa 0,transparent 64%)}
-@keyframes cockpit-rain{to{background-position:0 48px}}
 
 /* Columna de botones del mapa, a la derecha: vistas y, debajo, el zoom. */
 .cockpit-map-tools{position:absolute;z-index:3;top:10px;right:10px;display:grid;overflow:hidden;width:62px;border:1px solid var(--line);border-radius:16px;background:var(--glass);box-shadow:var(--shadow)}
@@ -195,7 +193,7 @@
 .cockpit-map .maplibregl-ctrl-bottom-right{z-index:3;bottom:calc(var(--eta) + 14px);max-width:75%}
 .cockpit-map .maplibregl-ctrl-attrib{border:1px solid var(--line);background:var(--glass);color:var(--muted);font-size:11px;line-height:1.5}
 /* Abiertos, los créditos se ponen encima de la fila de la calle para no taparla. */
-.cockpit-map .maplibregl-ctrl-attrib.maplibregl-compact-show{margin-bottom:58px}
+.cockpit-map .maplibregl-ctrl-attrib.maplibregl-compact-show{margin-bottom:106px}
 .cockpit-map .maplibregl-ctrl-attrib a{color:var(--text)}
 .cockpit-shell[data-theme=dark] .maplibregl-ctrl-attrib-button{background-color:transparent;filter:invert(1)}
 
@@ -266,6 +264,8 @@
 .cockpit-cabin__shell,.cockpit-cabin__wheel img{display:block;width:100%;height:100%}
 .cockpit-cabin__wheel img{will-change:transform}
 .cockpit-map-wrap--night .cockpit-cabin__shell,.cockpit-map-wrap--night .cockpit-cabin__wheel{filter:brightness(.36) saturate(.85)}
+.cockpit-map-wrap--night .cockpit-cabin__hood{filter:brightness(.36) saturate(.85)}
+.cockpit-cabin__wiper{background:linear-gradient(#343a41,#14181c 40%,#07090b);clip-path:polygon(0 8%,55% 14%,100% 22%,100% 78%,55% 86%,0 92%);will-change:transform}
 .cockpit-cabin__cluster{background:#07090c}
 .cockpit-cabin__cluster svg{display:block}
 .cockpit-cabin__cluster text{fill:#f4f7f9;font-weight:700;text-anchor:middle}
@@ -500,9 +500,38 @@
 }
 
 /* ==========================================================================
+   Tarjeta de un negocio: sobre el panel de la derecha, que el mapa, el giro y la llegada se tienen que seguir viendo.
+   ========================================================================== */
+.cockpit-business{position:absolute;z-index:4;right:0;bottom:0;left:0;grid-area:1/3/2/4;display:grid;gap:10px;padding:12px;border:1px solid var(--line-strong);border-radius:20px;outline:0;background:var(--surface);box-shadow:var(--shadow);animation:cockpit-dialog-in .16s ease-out}
+.cockpit-business:focus-visible{outline:0}
+.cockpit-business header{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:start;gap:0 11px}
+.cockpit-business__chip{width:44px;height:44px}
+.cockpit-business h2{display:-webkit-box;overflow:hidden;margin:0;font-size:17px;font-weight:700;line-height:1.22;overflow-wrap:anywhere;-webkit-box-orient:vertical;-webkit-line-clamp:3}
+.cockpit-business p{margin:0}
+.cockpit-business header p{display:grid;gap:1px;margin-top:4px;color:var(--muted);font-size:13.5px;line-height:1.3}
+.cockpit-business header strong{color:var(--text);font-weight:600}
+.cockpit-business .cockpit-icon-button{width:48px;height:48px}
+.cockpit-business__details{display:grid;gap:4px;overflow-y:auto;max-height:250px;padding:4px 12px;border-radius:14px;background:var(--surface-2)}
+.cockpit-business__note{padding:8px 0;color:var(--muted);font-size:13.5px;line-height:1.35}
+.cockpit-business__row{display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:0 10px;padding:7px 0;color:var(--text);font-size:14px;font-weight:600;line-height:1.4;text-decoration:none}
+.cockpit-business__row>.cockpit-icon{align-self:start;margin-top:1px;color:var(--muted)}
+.cockpit-business__row div{display:grid}
+.cockpit-business__row small{color:var(--muted);font-size:12px;font-weight:500}
+.cockpit-business__phone{min-height:48px;font-size:16px}
+.cockpit-business__phone>.cockpit-icon{align-self:center;margin:0}
+.cockpit-business__row+.cockpit-business__phone{border-top:1px solid var(--line)}
+.cockpit-business__error{padding:10px 12px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:14px;line-height:1.35}
+.cockpit-business>.cockpit-button{min-height:52px}
+/* En el asiento, arriba a la derecha: abajo taparía la pantalla del coche, que es la que da la llegada. */
+.cockpit-main--inside .cockpit-business{top:10px;right:10px;bottom:auto;left:auto;grid-area:1/1/2/2;width:min(330px,calc(100% - 20px))}
+.cockpit-main--inside .cockpit-business__details{max-height:176px}
+
+/* ==========================================================================
    Vertical y teléfono: el mapa primero y los relojes debajo.
    ========================================================================== */
 @media(max-width:900px){
+  .cockpit-main:not(.cockpit-main--inside) .cockpit-business{top:0;bottom:auto;grid-area:2/1/3/-1}
+  .cockpit-main--inside .cockpit-business{right:0;left:0;grid-area:2/1/3/-1;width:auto}
   .cockpit-status-strip{display:none}
   .cockpit-header__status{margin-left:auto}
   .cockpit-main{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}

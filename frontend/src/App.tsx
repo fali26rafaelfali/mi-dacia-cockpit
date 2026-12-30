@@ -6,6 +6,7 @@ import { DriveHud, EnginePanel, StatusStrip, TripPanel, VehicleStatus } from './
 import { Icon, type IconName } from './components/Icon'
 import type { CockpitTab } from './components/cockpit.types'
 import { RoutePlanner } from './components/RoutePlanner'
+import { BusinessCard } from './components/BusinessCard'
 import { FoodStopsDialog } from './components/FoodStopsDialog'
 import { EmergencyDialog } from './components/EmergencyDialog'
 import { ParkingDialog } from './components/ParkingDialog'
@@ -25,6 +26,7 @@ import { FUELS } from './features/fuel/fuelPrices'
 import { byDate, refuelStats } from './features/fuel/refuels'
 import { maintenanceAlerts } from './features/maintenance/maintenance'
 import { CockpitMap } from './features/map/CockpitMap'
+import type { Business } from './features/map/businessSigns'
 import { LA_LINEA, SAN_ROQUE } from './features/demo/constants'
 import { createFallbackRoute, distanceBetween, fetchDemoRoute } from './features/map/route'
 import { rerouteWaitMs } from './features/map/reroute'
@@ -70,6 +72,9 @@ function App() {
   const [wakeWanted, setWakeWanted] = useState(() => localStorage.getItem('cockpit_wake') !== '0')
   const [hudMode, setHudMode] = useState(false)
   const [insideCar, setInsideCar] = useState(false)
+  /** El negocio que se ha tocado en el mapa. */
+  const [business, setBusiness] = useState<Business | null>(null)
+  if (business && (dialog || menuOpen)) setBusiness(null)
   const routeRequestRef = useRef<AbortController | null>(null)
   const demoMaxSpeedRef = useRef(0)
   const spokenManeuversRef = useRef(new Map<string, VoiceGuidance['stage']>())
@@ -412,7 +417,7 @@ function App() {
           </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)}
+          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness}
             dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={routeLabels.to} arrivalTime={arrivalTime} remainingKm={remainingKm} headingDeg={drive.telemetry.bearingDeg} />
           {insideCar && <div className="cockpit-seat-actions">
@@ -429,6 +434,7 @@ function App() {
           </div>
           <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: 'route', onClick: () => setDialog('route') }, { id: 'fuel', label: 'Combustible', icon: 'fuel', onClick: () => setDialog('fuel') }, { id: 'parking', label: 'Aparcar', icon: 'parking', onClick: () => setDialog('parking') }, { id: 'food', label: 'Comer', icon: 'food', onClick: () => setDialog('food') }]} />
         </aside>
+        {business && <BusinessCard key={business.id} business={business} from={driveMode === 'demo' || real.hasFix ? drive.telemetry.coordinate : null} lastKnown={driveMode === 'real' ? real.lastFix : null} onGo={goFromHere} onClose={() => setBusiness(null)} />}
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
       {dialog === 'route' && <RoutePlanner places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={goFromHere} onRoute={chooseRoute} onClose={closeDialog} />}

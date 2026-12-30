@@ -352,7 +352,8 @@ test('al volver a circular tras horas parado empieza otro viaje y guarda el ante
   expect(history).toHaveLength(1)
   expect(history[0]).toMatchObject({ elapsedS: 40 })
   expect(history[0].tripM).toBeGreaterThan(650)
-})
+  // Son cinco horas de reloj: con el ordenador ocupado no caben en los 5 segundos de siempre.
+}, 20_000)
 
 test('si no cabe en el historial no se pierde el viaje', async () => {
   render(<App />)

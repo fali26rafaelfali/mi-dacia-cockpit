@@ -29,7 +29,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       // El coche del mapa tiene que salir también sin cobertura.
-      includeAssets: ['dacia-stepway-3d.webp', 'dacia-stepway-near.webp', 'dacia-stepway-height.webp', 'arboles.webp', 'campo-plantas.webp', 'campo-relieve.webp', 'dacia-stepway-top.webp', 'edificios-luz.webp', 'edificios-tipo.webp', 'edificios-sombra.webp', 'edificios-detalle.webp', 'edificios-piezas.webp', 'cabina.webp', 'capo.webp', 'volante.webp'],
+      includeAssets: ['dacia-stepway-3d.webp', 'dacia-stepway-near.webp', 'dacia-stepway-height.webp', 'dacia-stepway-3d-paisaje.webp', 'dacia-stepway-near-paisaje.webp', 'dacia-stepway-height-paisaje.webp', 'arboles.webp', 'campo-plantas.webp', 'campo-relieve.webp', 'dacia-stepway-top.webp', 'edificios-luz.webp', 'edificios-tipo.webp', 'edificios-sombra.webp', 'edificios-detalle.webp', 'edificios-piezas.webp', 'cabina.webp', 'capo.webp', 'volante.webp'],
       manifest: {
         name: 'Mi Dacia Cockpit',
         short_name: 'Dacia',

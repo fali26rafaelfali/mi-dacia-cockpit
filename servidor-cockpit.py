@@ -83,13 +83,15 @@ async def dgt_incidencias() -> Response:
 
 
 @app.get("/geocode")
-async def geocode(q: str, viewbox: str = "") -> Response:
+async def geocode(q: str, viewbox: str = "", bounded: str = "") -> Response:
     query = q.strip()
     if len(query) < 2:
         raise HTTPException(status_code=400, detail="Escribe al menos dos caracteres")
-    params = {'q': query, 'format': 'jsonv2', 'limit': 20, 'countrycodes': 'es', 'addressdetails': 1, 'dedupe': 1, 'accept-language': 'es'}
+    params = {'q': query, 'format': 'jsonv2', 'limit': 40, 'countrycodes': 'es,gi,pt,ad,fr,ma', 'addressdetails': 1, 'dedupe': 1, 'accept-language': 'es'}
     if viewbox:
         params['viewbox'] = viewbox
+        if bounded == '1':
+            params['bounded'] = 1
     url = f"{NOMINATIM_SEARCH}?{urlencode(params)}"
     remote = await remote_response(url, timeout=15)
     return Response(

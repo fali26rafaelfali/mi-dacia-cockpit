@@ -13,6 +13,10 @@ const MOVED = .08
 const ZOOMED = .3
 /** Bordes difusos, de fuera adentro: metros de más a cada lado y cuánto se transparenta. */
 const FEATHER = [[4.5, 45], [3.2, 105], [2, 175], [.9, 235], [0, 255]] as const
+/** Desde dentro del coche se guardan distancias al eje de la ruta: tantos escalones, hasta tantos metros. */
+const RINGS = 20
+/** Así de cerca ya abarca de sobra lo que se ve de la calle: acercarse más solo lo rehacería a cada momento. */
+const INSIDE_ZOOM = 19.3
 /** Trozos de tesela: 8 x 8 en cada una de zoom 14. */
 export const CELL_ZOOM = 17
 const FAR = 9
@@ -47,6 +51,7 @@ export class RouteCorridor {
   private readonly canvas: HTMLCanvasElement | null
   private readonly context: CanvasRenderingContext2D | null
   private zoom = Number.NaN
+  private inside = false
   /** Esquina noroeste y lado de lo dibujado, en unidades Mercator. */
   origin: Spot = { x: 0, y: 0 }
   size = 1
@@ -88,15 +93,19 @@ export class RouteCorridor {
 
   /**
    * Dibuja los alrededores si hace falta. Devuelve el lienzo solo cuando ha cambiado.
-   * `halfWidthM` es media calzada de la ruta tal como se ve con ese zoom.
+   * `halfWidthM` es media calzada de la ruta tal como se ve con ese zoom. Con `reachM`, para la vista desde
+   * dentro del coche, en vez de bordes difusos guarda la distancia al eje: blanco en él, negro a esos metros.
    */
-  paint(centre: Spot, zoom: number, metre: number, halfWidthM: number): HTMLCanvasElement | null {
+  paint(centre: Spot, mapZoom: number, metre: number, halfWidthM: number, reachM = 0): HTMLCanvasElement | null {
     const { context, canvas } = this
     if (!context || !canvas) return null
+    const inside = reachM > 0
+    const zoom = inside ? Math.min(mapZoom, INSIDE_ZOOM) : mapZoom
     const size = REACH_PX / (512 * 2 ** zoom)
     const middle = { x: this.origin.x + this.size / 2, y: this.origin.y + this.size / 2 }
-    if (Math.abs(zoom - this.zoom) < ZOOMED && Math.abs(centre.x - middle.x) < this.size * MOVED && Math.abs(centre.y - middle.y) < this.size * MOVED) return null
+    if (inside === this.inside && Math.abs(zoom - this.zoom) < ZOOMED && Math.abs(centre.x - middle.x) < this.size * MOVED && Math.abs(centre.y - middle.y) < this.size * MOVED) return null
     this.zoom = zoom
+    this.inside = inside
     this.size = size
     this.origin = { x: centre.x - size / 2, y: centre.y - size / 2 }
     context.fillStyle = '#000'
@@ -116,9 +125,10 @@ export class RouteCorridor {
       drawing = true
     })
     context.lineCap = context.lineJoin = 'round'
-    for (const [extraM, strength] of FEATHER) {
+    const lines = inside ? Array.from({ length: RINGS }, (_, ring) => [reachM * (1 - ring / RINGS), Math.round(255 * (ring + .5) / RINGS)] as const) : FEATHER.map(([extraM, strength]) => [halfWidthM + extraM, strength] as const)
+    for (const [halfM, strength] of lines) {
       // Nunca más fino que un par de puntos: de lejos desaparecería.
-      context.lineWidth = Math.max(1.6, 2 * (halfWidthM + extraM) * metre * scale)
+      context.lineWidth = Math.max(1.6, 2 * halfM * metre * scale)
       context.strokeStyle = `rgb(${strength},${strength},${strength})`
       context.stroke()
     }

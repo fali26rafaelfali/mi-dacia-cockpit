@@ -1,11 +1,13 @@
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap } from 'maplibre-gl'
 import { ACCENTS, SHEET_LAYERS } from './buildingLooks'
 import type { BuildingReply, BuildingRequest } from './buildingMessages'
-import { BUILDING_VERTEX, buildingFragment, DEPTH_FRAGMENT, DETAIL_PX, SHADOW_FRAGMENT, SHADOW_VERTEX } from './buildingShaders'
+import { cameraOf, compile, type Program } from './buildingProgram'
+import { BuildingRelief, type NearView } from './buildingRelief'
+import { BUILDING_VERTEX, buildingFragment, DEPTH_FRAGMENT, DETAIL_PX, ROAD_REACH_M, SHADOW_FRAGMENT, SHADOW_VERTEX } from './buildingShaders'
 import { CHUNKS, CHUNK_FIELDS, metresPerUnit, PLACE_STEPS, TILE_UNITS, VERTEX_BYTES } from './buildingShapes'
 import { createDrawQuality } from './drawQuality'
 import { HORIZON_BLEND, type LandscapeLight } from './landscapeLight'
-import { mercator, RouteCorridor } from './routeCorridor'
+import { mercator, RouteCorridor, type Spot } from './routeCorridor'
 import { laneMeasures, metresToPixels } from './scale'
 import type { Coordinate } from './types'
 
@@ -27,6 +29,8 @@ const GIVE_UP_AFTER = 4
 const SHADOW_PX = .55
 const MAX_REQUESTS = 3
 const FLAT_GRID = 17
+/** Aire entre el borde de la calzada pintada y las fachadas que la pisaban. */
+const KERB_M = .5
 
 export interface BuildingSource {
   /** Dirección de una tesela de edificios, o null si aún no se sabe. */
@@ -70,27 +74,6 @@ interface Part {
   shadow: boolean
 }
 
-export type Program = { program: WebGLProgram; at: Record<string, WebGLUniformLocation | null> }
-
-export function compile(gl: WebGL2RenderingContext, vertex: string, fragment: string): Program {
-  const program = gl.createProgram()
-  for (const [type, source] of [[gl.VERTEX_SHADER, vertex], [gl.FRAGMENT_SHADER, fragment]] as const) {
-    const shader = gl.createShader(type)!
-    gl.shaderSource(shader, source)
-    gl.compileShader(shader)
-    gl.attachShader(program, shader)
-    gl.deleteShader(shader)
-  }
-  gl.linkProgram(program)
-  if (!gl.getProgramParameter(program, gl.LINK_STATUS)) throw new Error(`Paisaje: ${gl.getProgramInfoLog(program)}`)
-  const at: Program['at'] = {}
-  for (let index = 0; index < gl.getProgramParameter(program, gl.ACTIVE_UNIFORMS); index += 1) {
-    const { name } = gl.getActiveUniform(program, index)!
-    at[name.replace('[0]', '')] = gl.getUniformLocation(program, name)
-  }
-  return { program, at }
-}
-
 /** Distancia a la que mira la cámara y a la que queda el mar, en píxeles, y cuánta bruma hay con esta inclinación. */
 export function hazeRange(map: MapLibreMap, { nearZ, fov }: Pick<CustomRenderMethodInput, 'nearZ' | 'fov'>): { distancePx: number; seaPx: number; hazy: number } {
   // MapLibre pone el plano cercano a una cincuentava parte del alto del mapa.
@@ -115,17 +98,6 @@ export function tileMatrix(matrix: ArrayLike<number>, x: number, y: number, metr
     out[12 + row] = matrix[row] * x / TILES + matrix[4 + row] * y / TILES + matrix[12 + row]
   }
   return out
-}
-
-/** Dónde está la cámara: el único punto que la matriz no sabe colocar en la pantalla. */
-export function cameraOf(m: ArrayLike<number>): [x: number, y: number, z: number] {
-  const rows = [0, 1, 3].map((row) => [m[row], m[4 + row], m[8 + row], -m[12 + row]])
-  const solve = (column: number) => {
-    const at = rows.map((row) => row.map((value, index) => index === column ? row[3] : value))
-    return at[0][0] * (at[1][1] * at[2][2] - at[1][2] * at[2][1]) - at[0][1] * (at[1][0] * at[2][2] - at[1][2] * at[2][0]) + at[0][2] * (at[1][0] * at[2][1] - at[1][1] * at[2][0])
-  }
-  const whole = solve(-1)
-  return [solve(0) / whole, solve(1) / whole, solve(2) / whole]
 }
 
 /** ¿Se ve algo de esta caja? Se compara con los cuatro lados de la pantalla y con el plano de la cámara. */
@@ -166,6 +138,9 @@ export class BuildingLayer implements CustomLayerInterface {
   private failures = 0
   private lastUpload = Number.NEGATIVE_INFINITY
   private parts: Part[] = []
+  /** Se mira desde dentro del coche. */
+  private inside = false
+  private readonly relief = new BuildingRelief((request) => this.ask(request))
 
   constructor(id: string, source: BuildingSource) {
     this.id = id
@@ -179,6 +154,16 @@ export class BuildingLayer implements CustomLayerInterface {
 
   setLight(light: LandscapeLight): void {
     this.light = light
+    this.map?.triggerRepaint()
+  }
+
+  /**
+   * Desde dentro del coche los edificios no se transparentan: ni por tener la ruta detrás ni por estar cerca.
+   * Solo se quita lo que pise la calzada de la ruta, que se dibuja más ancha de lo que es.
+   */
+  setInside(inside: boolean): void {
+    if (this.inside === inside) return
+    this.inside = inside
     this.map?.triggerRepaint()
   }
 
@@ -219,6 +204,7 @@ export class BuildingLayer implements CustomLayerInterface {
     for (const { program } of Object.values(this.programs ?? {})) gl.deleteProgram(program)
     gl.deleteTexture(this.sheet)
     gl.deleteTexture(this.route)
+    this.relief.remove(gl)
     this.worker?.terminate()
     this.worker = null
     this.forget()
@@ -230,6 +216,7 @@ export class BuildingLayer implements CustomLayerInterface {
     this.map = this.gl = this.programs = this.sheet = this.route = null
     this.pending = 0
     this.inbox = []
+    this.relief.forget()
   }
 
   private startWorker(): void {
@@ -254,6 +241,7 @@ export class BuildingLayer implements CustomLayerInterface {
 
   private receive(gl: WebGL2RenderingContext, map: MapLibreMap, reply: BuildingReply): void {
     if (reply.type === 'sheet') return this.uploadSheet(gl, reply)
+    if (reply.type === 'kit' || reply.type === 'picture' || reply.type === 'near' || reply.type === 'no-kit') return this.relief.receive(gl, reply)
     if (reply.type === 'failed') console.warn('[Edificios]', reply.reason)
     if (reply.key === null) return
     const tile = this.tiles.get(reply.key)
@@ -367,6 +355,19 @@ export class BuildingLayer implements CustomLayerInterface {
     }
   }
 
+  private nearView(map: MapLibreMap, distancePx: number, pixelsPerMetre: number, centre: Spot, metre: number, fov: number): NearView {
+    const [bearing, pitch] = [map.getBearing() * Math.PI / 180, map.getPitch() * Math.PI / 180]
+    const awayM = distancePx / pixelsPerMetre
+    const { clientWidth, clientHeight } = map.getCanvas()
+    const back = Math.sin(pitch) * awayM * metre
+    return {
+      eye: { x: centre.x - Math.sin(bearing) * back, y: centre.y + Math.cos(bearing) * back }, perMetre: metre,
+      // El centro del mapa puede estar por encima o por debajo de la calle; unos metros no importan.
+      heightM: Math.max(1, Math.cos(pitch) * awayM), bearing, pitch, sharp: distancePx * pixelsPerMetre,
+      halfUp: fov / 2, halfAcross: Math.atan(Math.tan(fov / 2) * clientWidth / Math.max(1, clientHeight)),
+    }
+  }
+
   /** Qué trozos se ven, con cuánto detalle, y cuáles podrían tapar la ruta. */
   private plan(matrix: ArrayLike<number>, metreUp: number, pixelsPerMetre: number, distancePx: number): void {
     const { parts, corridor } = this
@@ -396,7 +397,7 @@ export class BuildingLayer implements CustomLayerInterface {
         const nearest = m[3] * (m[3] > 0 ? minX : maxX) + m[7] * (m[7] > 0 ? minY : maxY) + m[11] * minZ + m[15]
         const scale = pixelsPerMetre * distancePx / Math.max(nearest, distancePx * .2)
         let extra: Drawable | null = null
-        if (level === 2 && scale > DETAIL_PX[0]) {
+        if (level >= 2 && scale > DETAIL_PX[0]) {
           const known = tile.details.get(chunk)
           if (known && known !== 'pending') extra = known
           else if (!known) {
@@ -407,8 +408,8 @@ export class BuildingLayer implements CustomLayerInterface {
         // Lo que tapa un edificio crece cuanto más tumbada va la vista: a lo lejos, varios trozos.
         const awayM = Math.hypot((minX + maxX) / 2 * step - camera[0], (minY + maxY) / 2 * step - camera[1])
         const hides = (maxZ - minZ) * awayM / Math.max(5, camera[2] - maxZ)
-        const clear = tile.route[chunk] <= 1 + Math.min(2, Math.ceil(hides / chunkM - .3)) || nearest < distancePx * .5
-        parts.push({ tile, start: chunks[at], count, extra, clear, shadow: level === 2 && scale > SHADOW_PX })
+        const clear = this.inside ? tile.route[chunk] <= 1 : tile.route[chunk] <= 1 + Math.min(2, Math.ceil(hides / chunkM - .3)) || nearest < distancePx * .5
+        parts.push({ tile, start: chunks[at], count, extra, clear, shadow: level >= 2 && scale > SHADOW_PX })
       }
     }
   }
@@ -422,7 +423,7 @@ export class BuildingLayer implements CustomLayerInterface {
     if (zoom < TILE_ZOOM || (defaultProjectionData.projectionTransition ?? 0) > .01) return
     const now = performance.now()
     this.keepTiles(map, now)
-    this.quality.frame(now, this.pending > 0 || now - this.lastUpload < 1_500)
+    this.quality.frame(now, this.pending > 0 || this.relief.busy || now - this.lastUpload < 1_500)
 
     const { lng, lat } = map.getCenter()
     const centre = mercator([lng, lat])
@@ -431,10 +432,15 @@ export class BuildingLayer implements CustomLayerInterface {
     const { distancePx, seaPx, hazy } = hazeRange(map, { nearZ, fov })
     this.plan(defaultProjectionData.mainMatrix as ArrayLike<number>, metre, pixelsPerMetre, distancePx)
     if (!this.parts.length) return
+    const { inside, relief } = this
+    // El relieve es lo primero que se quita si la tablet no puede.
+    const raised = this.quality.level() === 3
+    if (raised) relief.want(gl, this.nearView(map, distancePx, pixelsPerMetre, centre, metre, fov), [...this.tiles.values()].filter(({ state }) => state === 'ready').map(({ key }) => key), now)
 
     gl.activeTexture(gl.TEXTURE1)
     gl.bindTexture(gl.TEXTURE_2D, this.route)
-    const drawn = this.corridor.paint(centre, zoom, metre, laneMeasures(lat).widthPx(zoom) * .58 / pixelsPerMetre)
+    const roadM = laneMeasures(lat).widthPx(zoom) * .58 / pixelsPerMetre
+    const drawn = this.corridor.paint(centre, zoom, metre, roadM, inside ? ROAD_REACH_M : 0)
     if (drawn) {
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, drawn)
@@ -457,13 +463,22 @@ export class BuildingLayer implements CustomLayerInterface {
       gl.uniform4f(at.u_haze, ...light.haze, hazy > 0 ? light.hazeStart : 9)
       gl.uniform4f(at.u_horizon, ...light.horizon, HORIZON_BLEND)
       gl.uniform1f(at.u_close, distancePx / pixelsPerMetre * .3)
+      gl.uniform1f(at.u_road, inside ? roadM + KERB_M : 0)
+      gl.uniform3fv(at.u_top, light.sky)
       const flat = Math.min(1.5, 1 / Math.tan(light.heightDeg * Math.PI / 180))
       const long = Math.hypot(light.sun[0], light.sun[1]) || 1
       gl.uniform2f(at.u_cast, -light.sun[0] / long * flat, -light.sun[1] / long * flat)
       gl.uniform1f(at.u_shadow, light.shadow)
     }
-    const relief = map.getTerrain()?.exaggeration ?? 0
-    const draw = ({ at }: Program, wanted: (part: Part) => boolean, details = true) => {
+    const exaggeration = map.getTerrain()?.exaggeration ?? 0
+    /** Dónde cae la cámara en el dibujo de la ruta. */
+    const placeRoute = ({ at }: Program, eye: Spot) => {
+      const { origin, size } = this.corridor
+      gl.uniform3f(at.u_routeAt, (eye.x - origin.x) / size, (eye.y - origin.y) / size, metre / size)
+    }
+    const drawRelief = (pass: 'solid' | 'open') => { if (raised && relief.ready) relief.draw(gl, pass, defaultProjectionData.mainMatrix as ArrayLike<number>, metre, set, placeRoute, pixelsPerMetre * distancePx, exaggeration) }
+    const draw = (program: Program, wanted: (part: Part) => boolean, details = true) => {
+      const { at } = program
       let current: Tile | null = null
       let detailed: boolean | null = null
       let bound: WebGLVertexArrayObject | null = null
@@ -475,14 +490,12 @@ export class BuildingLayer implements CustomLayerInterface {
           current = tile
           gl.uniformMatrix4fv(at.u_matrix, false, tile.matrix)
           gl.uniform4fv(at.u_camera, tile.camera)
-          const { corridor } = this
-          const scale = 1 / (corridor.size / metre)
-          gl.uniform3f(at.u_routeAt, (tile.x / TILES - corridor.origin.x) / corridor.size + tile.camera[0] * scale, (tile.y / TILES - corridor.origin.y) / corridor.size + tile.camera[1] * scale, scale)
+          placeRoute(program, { x: tile.x / TILES + tile.camera[0] * metre, y: tile.y / TILES + tile.camera[1] * metre })
           detailed = null
         }
         if (detailed !== !!extra) {
           detailed = !!extra
-          gl.uniform3f(at.u_growth, relief, detailed ? 1 : 0, pixelsPerMetre * distancePx)
+          gl.uniform3f(at.u_growth, exaggeration, detailed ? 1 : 0, pixelsPerMetre * distancePx)
         }
         bind(tile.mesh!.vertices)
         gl.drawElements(gl.TRIANGLES, part.count, gl.UNSIGNED_INT, part.start * 4)
@@ -519,14 +532,25 @@ export class BuildingLayer implements CustomLayerInterface {
     gl.disable(gl.BLEND)
     set(solid)
     draw(solid, (part) => !part.clear)
-    // Los que se transparentan: primero solo su bulto, para que detrás de uno se vea la calle y no otro edificio.
-    gl.colorMask(false, false, false, false)
-    set(programs.depth)
-    draw(programs.depth, (part) => part.clear)
-    gl.colorMask(true, true, true, true)
+    if (!inside) {
+      // Los que se transparentan: primero solo su bulto, para que detrás de uno se vea la calle y no otro edificio.
+      gl.colorMask(false, false, false, false)
+      set(programs.depth)
+      draw(programs.depth, (part) => part.clear)
+      gl.colorMask(true, true, true, true)
+    }
     gl.enable(gl.BLEND)
+    // El relieve va antes: los muros a los que tapa del todo ya no se pintan. Pegado aún a ellos, gana él.
+    gl.enable(gl.POLYGON_OFFSET_FILL)
+    gl.polygonOffset(-1, -2)
+    drawRelief('solid')
+    gl.disable(gl.POLYGON_OFFSET_FILL)
     set(clear)
     draw(clear, (part) => part.clear)
+    gl.depthMask(false)
+    gl.disable(gl.CULL_FACE)
+    drawRelief('open')
+    gl.depthMask(true)
 
     gl.bindVertexArray(null)
     gl.frontFace(gl.CCW)

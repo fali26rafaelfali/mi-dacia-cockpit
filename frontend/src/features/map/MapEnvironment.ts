@@ -1,5 +1,4 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { setLandscapeWeather } from './landscape'
 import type { Coordinate } from './types'
 
 export interface MapWeather {
@@ -48,13 +47,6 @@ export async function loadRealWeather(coordinate: Coordinate, signal: AbortSigna
     wet: code >= 51 && code <= 99,
     fog: code === 45 || code === 48,
   }
-}
-
-export function applyMapWeather(map: MapLibreMap, host: HTMLElement, weather: MapWeather): void {
-  setLandscapeWeather(map, weather)
-  host.classList.toggle('cockpit-map-wrap--night', !weather.isDay)
-  host.classList.toggle('cockpit-map-wrap--wet', weather.wet)
-  host.classList.toggle('cockpit-map-wrap--fog', weather.fog)
 }
 
 export function installAdaptiveQuality(map: MapLibreMap): () => void {

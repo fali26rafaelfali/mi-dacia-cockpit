@@ -1,13 +1,37 @@
-import { PARAPET_M, SHEET_LAYER } from './buildingLooks'
+import { GROUND_SETS, PARAPET_M, SHEET_LAYER } from './buildingLooks'
 import { FACE, GROUND_STEPS, HEIGHT_STEPS, LOWERED, MAP_STEPS, RIM, RISING, ROOF_STEPS } from './buildingShapes'
 
 /** Píxeles por metro a los que empiezan a salir pretiles y casetones, y a los que ya están del todo. */
 export const DETAIL_PX = [2.8, 4.2] as const
 
-const float = (value: number) => Number.isInteger(value) ? `${value}.` : value.toFixed(4)
+/** Metros a cada lado de la ruta que caben en el dibujo cuando se mira desde dentro del coche. */
+export const ROAD_REACH_M = 8
+
+export const float = (value: number) => Number.isInteger(value) ? `${value}.` : value.toFixed(4)
+
+/**
+ * Desde dentro del coche el dibujo de la ruta guarda distancias a su eje. Las calles se pintan más anchas de
+ * lo que son: una fachada que cae dentro se retira hasta el borde, en vez de quedarse la casa sin pared.
+ */
+export const OFF_ROAD = `
+uniform sampler2D u_route;
+/** Dónde cae la cámara en el dibujo de la ruta, y su escala. */
+uniform highp vec3 u_routeAt;
+/** Media calzada, solo desde dentro del coche; si no, cero. */
+uniform highp float u_road;
+float fromRoad(vec2 at) { return (1. - texture(u_route, u_routeAt.xy + at * u_routeAt.z).r) * ${float(ROAD_REACH_M)}; }
+vec2 offRoad(vec2 at, float air) {
+  if (u_road <= 0.) return at;
+  float away = fromRoad(at);
+  if (away >= u_road) return at;
+  vec2 out_ = vec2(fromRoad(at + vec2(1.2, 0.)) - fromRoad(at - vec2(1.2, 0.)), fromRoad(at + vec2(0., 1.2)) - fromRoad(at - vec2(0., 1.2)));
+  float steep = length(out_);
+  // En mitad de la calzada no se sabe hacia qué lado: eso se recorta luego.
+  return steep < .8 ? at : at + out_ / steep * (u_road + air - away);
+}`
 
 /** Colocación común a paredes, tejados y sombras. */
-const PLACE = `
+const PLACE = `${OFF_ROAD}
 layout(location=0) in vec4 a_place;
 layout(location=1) in vec2 a_map;
 layout(location=2) in vec4 a_tint;
@@ -17,6 +41,7 @@ uniform mat4 u_matrix;
 uniform highp vec4 u_camera;
 /** Relieve puesto o no, si están los detalles de cerca, y píxeles por metro a un píxel de la cámara. */
 uniform vec3 u_growth;
+vec2 spot() { return u_road <= 0. ? a_place.xy : (offRoad(a_place.xy * u_camera.w - u_camera.xy, .35) + u_camera.xy) / u_camera.w; }
 float groundLevel() { return a_place.w / ${float(GROUND_STEPS)} * u_growth.x; }
 /** Cuánto han salido los pretiles: crecen al acercarse, sin aparecer de golpe. */
 float growthAt(float ground) {
@@ -57,8 +82,9 @@ void main() {
   float ground = groundLevel();
   float growth = growthAt(ground);
   float z = level(code, growth);
-  gl_Position = u_matrix * vec4(a_place.xy, ground + z, 1.);
-  v_seen = vec3(a_place.xy * u_camera.w, ground + z) - u_camera.xyz;
+  vec2 at = spot();
+  gl_Position = u_matrix * vec4(at, ground + z, 1.);
+  v_seen = vec3(at * u_camera.w, ground + z) - u_camera.xyz;
   v_ground = ground - u_camera.z;
   float facing = a_info.x / 256. * 6.2831853;
   vec3 normal = face == ${FACE.wall} ? vec3(cos(facing), sin(facing), 0.)
@@ -81,23 +107,61 @@ void main() {
   v_fog = u_far.y / (u_far.y - u_far.x) * (1. - u_far.x / max(gl_Position.w, 1.));
 }`
 
+/** Cuánto se ve de un punto: los edificios se transparentan donde taparían la ruta o si estorban a la cámara. */
+export const SEE_ROUTE = `
+uniform sampler2D u_route;
+uniform highp vec3 u_routeAt;
+uniform highp float u_road;
+/** Distancia a la que un edificio pegado a la cámara estorba. */
+uniform float u_close;
+/** \`street\`: altura del suelo desde la cámara. */
+float showing(vec3 seen, float street, float air) {
+  vec2 here = u_routeAt.xy + seen.xy * u_routeAt.z;
+  bool drawn = max(abs(here.x - .5), abs(here.y - .5)) < .5;
+  // Desde dentro del coche no se transparenta nada: solo falta lo que pise la calzada.
+  if (u_road > 0.) return drawn && (1. - texture(u_route, here).r) * ${float(ROAD_REACH_M)} < u_road + air ? 0. : 1.;
+  float alpha = 1.;
+  // Por dónde seguiría la mirada hasta el suelo: si ahí está la ruta, el edificio deja verla.
+  if (seen.z < -.05) {
+    float beyond = street / seen.z;
+    vec2 place = u_routeAt.xy + seen.xy * beyond * u_routeAt.z;
+    if (place.x > 0. && place.y > 0. && place.x < 1. && place.y < 1.) {
+      alpha -= .9 * texture(u_route, place).r * smoothstep(1., 4.5, (beyond - 1.) * length(seen.xy));
+    }
+  }
+  // La calle se dibuja más ancha de lo que es: lo que pise la propia ruta se quita del todo.
+  if (drawn) alpha -= smoothstep(.72, .97, texture(u_route, here).r);
+  return alpha * smoothstep(.45, 1., length(seen) / u_close);
+}`
+
+export const DICE = `
+float dice(vec2 cell) {
+  vec3 p = fract(vec3(cell.xyx) * .1031);
+  p += dot(p, p.yzx + 33.33);
+  return fract((p.x + p.y) * p.z);
+}`
+
+/** La misma bruma que el terreno. */
+export const AIR = `
+uniform vec4 u_haze;
+uniform vec4 u_horizon;
+uniform vec3 u_far;
+vec3 throughAir(vec3 seen, float fog) {
+  if (fog <= u_haze.a) return seen;
+  vec3 air = mix(u_haze.rgb, u_horizon.rgb, smoothstep(u_horizon.a, 1., fog));
+  float amount = (fog - u_haze.a) / (1. - u_haze.a);
+  return sqrt(mix(seen * seen, air * air, clamp(amount * amount * u_far.z, 0., 1.)));
+}`
+
 /** \`PLAIN\`: sin texturas. \`CORRIDOR\`: con la ruta detrás, se transparenta. */
 export const buildingFragment = (options: { corridor: boolean; plain: boolean }) => `#version 300 es
 precision highp float;
 precision highp int;
 precision mediump sampler2DArray;
 uniform sampler2DArray u_sheet;
-uniform sampler2D u_route;
 uniform vec3 u_accents[8];
 uniform vec3 u_glass[2];
 uniform float u_lit;
-uniform vec4 u_haze;
-uniform vec4 u_horizon;
-uniform vec3 u_far;
-/** Dónde cae la cámara en el dibujo de la ruta, y su escala. */
-uniform highp vec3 u_routeAt;
-/** Distancia a la que un edificio pegado a la cámara estorba. */
-uniform float u_close;
 in vec3 v_seen;
 in vec4 v_map;
 in float v_fog;
@@ -108,28 +172,13 @@ flat in float v_ground;
 flat in int v_face;
 out vec4 colour;
 
-float dice(vec2 cell) {
-  vec3 p = fract(vec3(cell.xyx) * .1031);
-  p += dot(p, p.yzx + 33.33);
-  return fract((p.x + p.y) * p.z);
-}
+${DICE}${AIR}${options.corridor ? SEE_ROUTE : ''}
 
 void main() {
   float alpha = 1.;
 ${options.corridor ? `
-  // Por dónde seguiría la mirada hasta el suelo: si ahí está la ruta, el edificio deja verla.
-  if (v_seen.z < -.05) {
-    float beyond = v_ground / v_seen.z;
-    vec2 at = v_seen.xy * beyond;
-    vec2 place = u_routeAt.xy + at * u_routeAt.z;
-    if (place.x > 0. && place.y > 0. && place.x < 1. && place.y < 1.) {
-      alpha -= .9 * texture(u_route, place).r * smoothstep(1., 4.5, (beyond - 1.) * length(v_seen.xy));
-    }
-  }
-  // La calle se dibuja más ancha de lo que es: lo que pise la propia ruta se quita del todo.
-  vec2 here = abs(u_routeAt.xy + v_seen.xy * u_routeAt.z - .5);
-  if (max(here.x, here.y) < .5) alpha -= smoothstep(.72, .97, texture(u_route, u_routeAt.xy + v_seen.xy * u_routeAt.z).r);
-  alpha *= smoothstep(.45, 1., length(v_seen) / u_close);
+  // Un pelo más atrás que el relieve: donde se retiran los dos, tiene que verse el de cerca.
+  alpha = showing(v_seen, v_ground, .16);
   if (alpha < .03) discard;` : ''}
   bool wall = v_face == ${FACE.wall};
   float grain = max(fwidth(v_map.x), fwidth(v_map.y));
@@ -145,7 +194,7 @@ ${options.plain ? `
     vec3 at;
     if (!wall) at = vec3(v_map.xy, v_look.x);
     else if (v_map.y < 0. || v_map.y >= v_look.y) at = vec3(v_map.x * .25 + seed * .13, v_map.z / -13.6, ${float(SHEET_LAYER.liso)});
-    else if (v_map.y < 1.) at = vec3(v_map.x * .25, (v_look.z + v_map.y) * -.25, ${float(SHEET_LAYER.bajos)});
+    else if (v_map.y < 1.) at = vec3(v_map.x * .25, (v_look.z + v_map.y) * -.25, ${float(SHEET_LAYER.bajos)} + mod(seed, ${float(GROUND_SETS)}));
     else at = vec3(v_map.x * .25, (v_map.y + (v_look.x == ${float(SHEET_LAYER.nave)} ? 0. : floor(seed / 5.))) * -.25, v_look.x);
     vec4 stuff = texture(u_sheet, at);
     shine = stuff.r;
@@ -171,12 +220,7 @@ ${options.plain ? `
     }
     seen += pane * glass;
   }
-  if (v_fog > u_haze.a) {
-    vec3 air = mix(u_haze.rgb, u_horizon.rgb, smoothstep(u_horizon.a, 1., v_fog));
-    float amount = (v_fog - u_haze.a) / (1. - u_haze.a);
-    amount = clamp(amount * amount * u_far.z, 0., 1.);
-    seen = sqrt(mix(seen * seen, air * air, amount));
-  }
+  seen = throughAir(seen, v_fog);
   colour = vec4(seen * alpha, alpha);
 }`
 
@@ -198,7 +242,7 @@ out float v_fog;
 void main() {
   float ground = groundLevel();
   float z = max(0., level(int(a_info.y), growthAt(ground)));
-  vec2 place = a_place.xy + u_cast * z / u_camera.w;
+  vec2 place = spot() + u_cast * z / u_camera.w;
   gl_Position = u_matrix * vec4(place, ground + .2, 1.);
   v_at = place * u_camera.w - u_camera.xy;
   v_fog = u_far.y / (u_far.y - u_far.x) * (1. - u_far.x / max(gl_Position.w, 1.));
@@ -208,12 +252,13 @@ export const SHADOW_FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D u_route;
 uniform highp vec3 u_routeAt;
+uniform highp float u_road;
 uniform float u_shadow;
 in vec2 v_at;
 in float v_fog;
 out vec4 colour;
 void main() {
   // Sobre la ruta casi no se nota: tiene que verse siempre igual.
-  float route = texture(u_route, u_routeAt.xy + v_at * u_routeAt.z).r;
+  float route = u_road > 0. ? 0. : texture(u_route, u_routeAt.xy + v_at * u_routeAt.z).r;
   colour = vec4(.02, .03, .06, 1.) * u_shadow * (1. - .7 * route) * clamp(1.6 - v_fog * 1.6, 0., 1.);
 }`

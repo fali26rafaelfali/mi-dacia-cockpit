@@ -6,6 +6,7 @@ import type { Coordinate, DriveRoute } from './types'
 import { pointAtDistance } from './useDemoDrive'
 
 const ARROW_EVERY_M = 25
+const SEAT_ROUTE_M = .95
 
 const nothing = { type: 'FeatureCollection' as const, features: [] }
 const line = (coordinates: readonly Coordinate[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coordinates.map((point) => [...point]) } })
@@ -123,14 +124,23 @@ export function showRoute(map: MapLibreMap, route: DriveRoute): void {
   set('route-destination', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...end] } })
   scaleStreets(map, latitude)
   if (map.getLayer('lane-centre')) map.setPaintProperty('lane-centre', 'line-width', realWidth(.17, latitude, () => .9))
-  map.setPaintProperty('demo-route-casing', 'line-width', laneWidth(latitude, 1.16, 4))
-  map.setPaintProperty('demo-route-line', 'line-width', laneWidth(latitude))
-  map.setPaintProperty('route-travelled-line', 'line-width', laneWidth(latitude))
+  scaleRoute(map, route, false)
   // La flecha mide 12 px; ocupa la mitad del carril.
   const { widthPx } = laneMeasures(latitude)
   const arrowSize = [15, 16, 17, 18, 19, 20, 21].flatMap((zoom) => [zoom, widthPx(zoom) * .5 / 12])
   map.setLayoutProperty('demo-route-arrows', 'icon-size', ['interpolate', ['exponential', 2], ['zoom'], ...arrowSize] as unknown as ExpressionSpecification)
-  scaleManeuverPreview(map, latitude)
+}
+
+/** Vista desde el asiento la ruta es una cinta estrecha sobre el asfalto: a todo lo ancho del carril no se veía la calle. */
+export function scaleRoute(map: MapLibreMap, route: DriveRoute, seat: boolean): void {
+  if (!map.getLayer('demo-route-line')) return
+  const latitude = route.points[0].coordinate[1]
+  map.setPaintProperty('demo-route-casing', 'line-width', laneWidth(latitude, 1.16, 4))
+  map.setPaintProperty('demo-route-line', 'line-width', seat ? realWidth(SEAT_ROUTE_M, latitude, () => 1) : laneWidth(latitude))
+  map.setPaintProperty('demo-route-line', 'line-opacity', seat ? .82 : 1)
+  map.setPaintProperty('route-travelled-line', 'line-width', laneWidth(latitude))
+  for (const id of ['demo-route-casing', 'route-travelled-line']) map.setLayoutProperty(id, 'visibility', seat ? 'none' : 'visible')
+  scaleManeuverPreview(map, latitude, seat)
 }
 
 export function showTravelled(map: MapLibreMap, coordinates: readonly Coordinate[]): void {

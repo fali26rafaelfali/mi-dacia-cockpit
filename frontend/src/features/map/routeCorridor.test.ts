@@ -49,3 +49,18 @@ test('solo se vuelve a dibujar al moverse bastante, al acercarse o con otra ruta
   corridor.set(route)
   expect(corridor.paint(centre, 18, metre, 4)).toBe(canvas)
 })
+
+test('desde dentro del coche guarda distancias y no se rehace por acercarse más', () => {
+  const { canvas, context } = fakeCanvas()
+  const corridor = new RouteCorridor(canvas)
+  corridor.set([at(9000.1, 7000.1), at(9000.9, 7000.9)])
+  const centre = mercator(at(9000.5, 7000.5))
+  const metre = 1 / 40_000_000
+  expect(corridor.paint(centre, 20, metre, 4)).toBe(canvas)
+  context.stroke.mockClear()
+  // Cambiar de vista obliga a dibujarlo de otra forma, aunque el mapa no se mueva.
+  expect(corridor.paint(centre, 20, metre, 4, 8)).toBe(canvas)
+  expect(context.stroke).toHaveBeenCalledTimes(20)
+  expect(corridor.paint(centre, 21.5, metre, 4, 8)).toBeNull()
+  expect(corridor.paint(centre, 20, metre, 4)).toBe(canvas)
+})

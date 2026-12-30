@@ -1,6 +1,6 @@
 import type { ExpressionSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
 import { drivePath } from './drivePath'
-import { laneMeasures, laneWidth } from './scale'
+import { laneMeasures, laneWidth, realWidth } from './scale'
 import type { DriveRoute, RouteManeuver } from './types'
 import { pointAtDistance } from './useDemoDrive'
 import { sliceRoute } from './vehicleMotion'
@@ -49,12 +49,14 @@ export function installManeuverPreview(map: MapLibreMap, beforeLine?: string, be
   }, beforeHead)
 }
 
-export function scaleManeuverPreview(map: MapLibreMap, latitude: number): void {
+/** Vista desde el asiento va dentro de la cinta de la ruta: con el tamaño de fuera tapaba la calle. */
+export function scaleManeuverPreview(map: MapLibreMap, latitude: number, seat = false): void {
+  map.setLayoutProperty('next-maneuver-casing', 'visibility', seat ? 'none' : 'visible')
   map.setPaintProperty('next-maneuver-casing', 'line-width', laneWidth(latitude, .46))
-  map.setPaintProperty('next-maneuver-line', 'line-width', laneWidth(latitude, .32))
+  map.setPaintProperty('next-maneuver-line', 'line-width', seat ? realWidth(.3, latitude, () => 1) : laneWidth(latitude, .32))
   // La punta mide 16 px y ocupa casi todo el carril.
   const { widthPx } = laneMeasures(latitude)
-  const size = [15, 16, 17, 18, 19, 20, 21].flatMap((zoom) => [zoom, widthPx(zoom) * .95 / 16])
+  const size = [15, 16, 17, 18, 19, 20, 21].flatMap((zoom) => [zoom, widthPx(zoom) * (seat ? .36 : .95) / 16])
   map.setLayoutProperty('next-maneuver-head', 'icon-size', ['interpolate', ['exponential', 2], ['zoom'], ...size] as unknown as ExpressionSpecification)
 }
 

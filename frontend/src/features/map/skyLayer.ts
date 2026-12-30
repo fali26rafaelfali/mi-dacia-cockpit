@@ -1,5 +1,6 @@
 import type { CustomLayerInterface, CustomRenderMethodInput, Map as MapLibreMap } from 'maplibre-gl'
-import { compile, hazeRange, type Program } from './buildingLayer'
+import { hazeRange } from './buildingLayer'
+import { compile, type Program } from './buildingProgram'
 import { HORIZON_BLEND, type LandscapeLight } from './landscapeLight'
 
 /**

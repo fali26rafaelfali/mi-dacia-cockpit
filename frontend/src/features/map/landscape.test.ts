@@ -1,7 +1,7 @@
 import type { CustomLayerInterface, Map as MapLibreMap } from 'maplibre-gl'
 import { expect, test, vi } from 'vitest'
 import type { BuildingLayer } from './buildingLayer'
-import { installLandscape, putNamesOnGround, setLandscapeWeather, showPhoto } from './landscape'
+import { installLandscape, putNamesOnGround, setLandscapeWeather, showFromInside, showPhoto } from './landscape'
 
 const STYLE = ['background', 'water', 'landuse_residential', 'demo-route-line', 'building-3d', 'boundary_3', 'highway-name-minor', 'highway-name-major', 'highway-shield-non-us', 'place-city']
 const USUAL = ['!', ['has', 'hide_3d']]
@@ -86,4 +86,17 @@ test('de noche se oscurece el suelo y se aclara la ruta', () => {
   setLandscapeWeather(map, { isDay: false, code: 0, fog: false })
   expect(paint.get('background background-color')).not.toBe(ground)
   expect(paint.get('demo-route-line line-color')).not.toBe(route)
+})
+
+test('desde dentro del coche los edificios se dibujan enteros, y al salir vuelven a como estaban', () => {
+  const { map, own } = fakeMap()
+  // Sin edificios instalados no pasa nada.
+  expect(() => showFromInside(map, true)).not.toThrow()
+  installLandscape(map)
+  const layer = own.get('building-facades') as BuildingLayer
+  const setInside = vi.spyOn(layer, 'setInside')
+  showFromInside(map, true)
+  expect(setInside).toHaveBeenLastCalledWith(true)
+  showFromInside(map, false)
+  expect(setInside).toHaveBeenLastCalledWith(false)
 })

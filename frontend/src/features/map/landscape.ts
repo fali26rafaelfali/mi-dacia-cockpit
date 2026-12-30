@@ -159,3 +159,11 @@ export function setLandscapeWeather(map: MapLibreMap, weather: LightConditions):
 export function keepRouteClear(map: MapLibreMap, route: DriveRoute): void {
   landscapes.get(map)?.buildings?.setRoute(drivePath(route).map(({ coordinate }) => coordinate))
 }
+
+/**
+ * Vista desde dentro del coche: los edificios se dibujan enteros aunque tengan la ruta detrás o estén pegados
+ * a la cámara. Lo que pise la calzada de la ruta sigue sin dibujarse.
+ */
+export function showFromInside(map: MapLibreMap, inside: boolean): void {
+  landscapes.get(map)?.buildings?.setInside(inside)
+}

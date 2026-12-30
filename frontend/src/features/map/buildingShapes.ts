@@ -1,4 +1,4 @@
-import { fixedSeed, lookFor, PARAPET_M, pick, floorsFor, SHEET_LAYER, type BuildingLook, type Colour } from './buildingLooks'
+import { fixedSeed, floorsFor, houseGround, houseLayer, lookFor, PARAPET_M, pick, SHEET_LAYER, type BuildingLook, type Colour } from './buildingLooks'
 import { triangulate } from './triangulate'
 import { doubleArea, type Ring, type TilePolygon } from './vectorTile'
 
@@ -22,15 +22,15 @@ export const VERTEX_BYTES = 20
 export const CHUNK_FIELDS = 8
 
 /** Un hueco de fachada: ventana y su parte de pared. */
-const BAY_M = 3.2
+export const BAY_M = 3.2
 const MIN_BAY_M = 1.7
 /** Lo que se hunden las paredes: en cuesta no pueden quedar en el aire. */
-const SUNK_M = 4
+export const SUNK_M = 4
 const COPING_M = .28
-const EAVES_M = .3
+export const EAVES_M = .3
 /** Los dibujos de tejado se miden desde aquí para no salir nunca en negativo. */
 const ROOF_ORIGIN_M = 1_000
-const HUT = { heightM: 2.5, sideM: 3 }
+export const HUT = { heightM: 2.5, sideM: 3 }
 
 /** Tipo de cara, y qué le pasa cuando los detalles aparecen o se van. */
 export const FACE = { wall: 0, flat: 1, slope: 2, plain: 3 } as const
@@ -204,10 +204,23 @@ export function readBuildings(features: readonly TilePolygon[], landuse: readonl
       })
       // Las partes elevadas cuentan sus plantas desde el suelo, como el resto del edificio.
       if (baseM > 0) look.floors = floorsFor(topM - (look.parapet ? PARAPET_M : 0))
-      buildings.push({ ...look, seed, rings, baseM, topM, groundM: relief(centre[0], centre[1]), areaM2, axis, centre })
+      buildings.push({ ...look, seed, rings, baseM, topM, groundM: relief(...footOf(rings[0], centre)), areaM2, axis, centre })
     }
   }
   return buildings
+}
+
+/**
+ * Dónde se mide el suelo de un edificio. Si lo corta el borde de la tesela, en mitad del corte: es lo único que
+ * ven igual las dos, y con alturas distintas la azotea quedaba partida por una raja.
+ */
+function footOf(outline: Ring, centre: readonly [number, number]): readonly [number, number] {
+  let [x, y, count] = [0, 0, 0]
+  for (let index = 0; index < outline.length; index += 2) {
+    if (outline[index] > 0 && outline[index] < TILE_UNITS && outline[index + 1] > 0 && outline[index + 1] < TILE_UNITS) continue
+    x += outline[index]; y += outline[index + 1]; count += 1
+  }
+  return count > 1 ? [x / count, y / count] : centre
 }
 
 class MeshWriter {
@@ -265,33 +278,62 @@ class MeshWriter {
 
 const mixWhite = (colour: Colour, amount: number) => colour.map((part) => Math.round(part + (248 - part) * amount)) as unknown as Colour
 
-/** Pared de `a` a `b`, vista desde fuera yendo con el edificio a la derecha. */
-function wall(mesh: MeshWriter, building: Building, a: readonly [number, number], b: readonly [number, number], metre: number, from: number, to: number, blank: boolean): void {
-  const [dx, dy] = [b[0] - a[0], b[1] - a[1]]
-  const length = Math.hypot(dx, dy) * metre
-  const facing = Math.atan2(-dx, dy)
-  const { groundM, seed } = building
-  // Las alturas de planta se cuentan desde el pie del edificio, o de su parte elevada.
+/** Un lado del edificio que se ve desde fuera, yendo de `a` a `b` con el edificio a la derecha. */
+export interface Wall {
+  ax: number; ay: number; bx: number; by: number
+  fromM: number
+  toM: number
+  /** Medianera: sin ventanas. */
+  blank: boolean
+  /** Lo que se alarga cada punta por metro de vuelo para que las esquinas cierren, y desde qué altura sigue el lado de al lado. */
+  before: number; beforeM: number
+  after: number; afterM: number
+}
+
+/** Tramo de pared con el mismo aspecto. Las ventanas se cuentan desde `first` para que no empiecen todas igual. */
+export interface Facade {
+  start: number
+  end: number
+  first: number
+  bays: number
+  tint: Colour
+  seed: number
+  layer: number
+  groundRow: number
+  blank: boolean
+}
+
+export function facadesOf(building: Building, { ax, ay, bx, by, blank }: Pick<Wall, 'ax' | 'ay' | 'bx' | 'by' | 'blank'>, metre: number): Facade[] {
+  const { seed, wall: tint, groundRow } = building
+  const length = Math.hypot(bx - ax, by - ay) * metre
   const windowless = blank || length < MIN_BAY_M || building.kind === 'caseta'
+  const first = seed >>> 8 & 3
+  const bays = windowless ? length / BAY_M : Math.max(1, Math.round(length / BAY_M))
+  if (!building.rowOfHouses || windowless || bays < 5) return [{ start: 0, end: 1, first, bays, tint, seed, layer: windowless ? SHEET_LAYER.liso : building.layer, groundRow, blank: windowless }]
+  // Una manzana de casas: cada tres o cuatro ventanas empieza otra fachada.
+  const facades: Facade[] = []
+  for (let bay = 0, house = 0; bay < bays; house += 1) {
+    const own = fixedSeed(seed, Math.round(ax), Math.round(ay), house)
+    const wide = bays - bay < 6 ? bays - bay : 3 + own % 2
+    facades.push({ start: bay / bays, end: (bay + wide) / bays, first: first + bay, bays: wide, tint: pick(HOUSES_IN_ROW, own, 4), seed: own, layer: houseLayer(own), groundRow: houseGround(own), blank: false })
+    bay += wide
+  }
+  return facades
+}
+
+function paintWall(mesh: MeshWriter, building: Building, wall: Wall, metre: number): void {
+  const { ax, ay, fromM, toM } = wall
+  const [dx, dy] = [wall.bx - ax, wall.by - ay]
+  const facing = Math.atan2(-dx, dy)
   const face = FACE.wall | (building.parapet ? RIM : 0)
-  const paint = (start: number, end: number, first: number, bays: number, tint: Colour, dice: number) => {
-    const code = windowless ? 0 : building.floors * 4 + building.groundRow
-    const layer = windowless ? SHEET_LAYER.liso : building.layer
-    const corner = (amount: number, zM: number, u: number) => mesh.vertex([a[0] + dx * amount, a[1] + dy * amount, zM], groundM, [u * MAP_STEPS, to * HEIGHT_STEPS], tint, layer, facing, face, code, dice)
-    const [low1, low2] = [corner(start, from, first), corner(end, from, first + bays)]
-    const [high1, high2] = [corner(start, to, first), corner(end, to, first + bays)]
+  for (const { start, end, first, bays, tint, seed, layer, groundRow, blank } of facadesOf(building, wall, metre)) {
+    // Las alturas de planta se cuentan desde el pie del edificio, o de su parte elevada.
+    const code = blank ? 0 : building.floors * 4 + groundRow
+    const corner = (amount: number, zM: number, u: number) => mesh.vertex([ax + dx * amount, ay + dy * amount, zM], building.groundM, [u * MAP_STEPS, toM * HEIGHT_STEPS], tint, layer, facing, face, code, seed)
+    const [low1, low2] = [corner(start, fromM, first), corner(end, fromM, first + bays)]
+    const [high1, high2] = [corner(start, toM, first), corner(end, toM, first + bays)]
     mesh.triangle(low1, low2, high2)
     mesh.triangle(low1, high2, high1)
-  }
-  const bays = windowless ? length / BAY_M : Math.max(1, Math.round(length / BAY_M))
-  const first = seed >>> 8 & 3
-  if (!building.rowOfHouses || windowless || bays < 5) return paint(0, 1, first, bays, building.wall, seed)
-  // Una manzana de casas: cada tres o cuatro ventanas empieza otra fachada.
-  for (let bay = 0, house = 0; bay < bays; house += 1) {
-    const own = fixedSeed(seed, Math.round(a[0]), Math.round(a[1]), house)
-    const wide = bays - bay < 6 ? bays - bay : 3 + own % 2
-    paint(bay / bays, (bay + wide) / bays, first + bay, wide, pick(HOUSES_IN_ROW, own, 4), own)
-    bay += wide
   }
 }
 
@@ -316,6 +358,57 @@ export function eavesOf({ rings, roof, topM, baseM, kind }: Building, metre: num
   return topM - (kind === 'nave' ? Math.min(2.4, half * .2) : Math.min(2.6, half * .44, (topM - baseM) * .36))
 }
 
+/** Hasta qué altura tapa cada lado a su vecino. */
+export function sidesOf(buildings: readonly Building[], metre: number): Map<number, number> {
+  const sides = new Map<number, number>()
+  for (const building of buildings) {
+    if (building.baseM > 0) continue
+    const top = building.groundM + eavesOf(building, metre)
+    for (const ring of building.rings) {
+      for (let index = 0, last = ring.length - 2; index < ring.length; last = index, index += 2) {
+        const key = sideKey(ring[last], ring[last + 1], ring[index], ring[index + 1])
+        sides.set(key, Math.max(sides.get(key) ?? -Infinity, top))
+      }
+    }
+  }
+  return sides
+}
+
+/** Los lados pegados a otro edificio no se ven, o solo asoman por encima del vecino. */
+export function wallsOf(building: Building, sides: ReadonlyMap<number, number>, eavesM: number): Wall[] {
+  const { groundM, baseM, rings } = building
+  const walls: Wall[] = []
+  for (const ring of rings) {
+    const count = ring.length / 2
+    const at = (index: number) => { const from = (index + count) % count * 2; const to = (index + 1 + count) % count * 2; return [ring[from], ring[from + 1], ring[to], ring[to + 1]] as const }
+    /** Desde qué altura se ve cada lado; infinito si no se ve. */
+    const from = (index: number) => {
+      const [ax, ay, bx, by] = at(index)
+      if (onBorder(ax, ay, bx, by)) return Infinity
+      const beside = (sides.get(sideKey(bx, by, ax, ay)) ?? -Infinity) - groundM
+      return beside >= eavesM - .05 ? Infinity : beside > baseM ? Math.max(baseM, beside - PARAPET_M) : baseM > 0 ? baseM : -SUNK_M
+    }
+    const seen = Array.from({ length: count }, (_, index) => from(index))
+    /** Tangente de medio giro entre un lado y el siguiente: positiva en las esquinas hacia fuera. */
+    const corner = (index: number) => {
+      const [ax, ay, bx, by] = at(index)
+      const [, , cx, cy] = at(index + 1)
+      const [one, two] = [Math.hypot(bx - ax, by - ay) || 1, Math.hypot(cx - bx, cy - by) || 1]
+      const [tx, ty, ux, uy] = [(bx - ax) / one, (by - ay) / one, (cx - bx) / two, (cy - by) / two]
+      return Math.max(-2.4, Math.min(2.4, (uy * tx - ux * ty) / Math.max(.05, 1 + tx * ux + ty * uy)))
+    }
+    for (let index = 0; index < count; index += 1) {
+      const fromM = seen[index]
+      if (fromM === Infinity) continue
+      const [ax, ay, bx, by] = at(index)
+      const [beforeM, afterM] = [seen[(index + count - 1) % count], seen[(index + 1) % count]]
+      const hidden = fromM > -SUNK_M && fromM > baseM
+      walls.push({ ax, ay, bx, by, fromM, toM: eavesM, blank: hidden && isPartyWall(building, eavesM - fromM - PARAPET_M), before: corner(index - 1), beforeM, after: corner(index), afterM })
+    }
+  }
+  return walls
+}
+
 function flatRoof(mesh: MeshWriter, building: Building, metre: number): void {
   const { rings, axis, topM, groundM, roofColour, roofLayer, parapet, seed } = building
   const [cos, sin] = [Math.cos(axis) * metre * ROOF_STEPS, Math.sin(axis) * metre * ROOF_STEPS]
@@ -332,11 +425,19 @@ function flatRoof(mesh: MeshWriter, building: Building, metre: number): void {
   for (let index = 0; index < triangles.length; index += 3) mesh.triangle(first + triangles[index], first + triangles[index + 1], first + triangles[index + 2])
 }
 
-/** Tejado a dos o cuatro aguas sobre una huella de cuatro esquinas. */
-function pitchedRoof(mesh: MeshWriter, building: Building, metre: number, eavesM: number): void {
-  const { rings: [ring], topM, groundM, roofColour, roofLayer, seed, roof, wall: tint } = building
+export interface PitchedFrame {
+  /** Esquinas del muro empezando por un lado largo, y puntas de la cumbrera. */
+  walls: readonly (readonly [number, number])[]
+  /** Centros de los dos lados cortos. */
+  ends: readonly (readonly [number, number])[]
+  ridge: readonly (readonly [number, number])[]
+  along: readonly [number, number]
+  wide: number
+  slope: number
+}
+
+export function pitchedFrame({ rings: [ring], topM, roof }: Building, metre: number, eavesM: number): PitchedFrame {
   const point = (index: number): [number, number] => [ring[index % 4 * 2], ring[index % 4 * 2 + 1]]
-  const span = (a: readonly number[], b: readonly number[]) => Math.hypot(b[0] - a[0], b[1] - a[1])
   const start = span(point(0), point(1)) >= span(point(1), point(2)) ? 0 : 1
   const [a, b, c, d] = [0, 1, 2, 3].map((index) => point(start + index))
   const middle = (p: readonly number[], q: readonly number[]): [number, number] => [(p[0] + q[0]) / 2, (p[1] + q[1]) / 2]
@@ -344,12 +445,21 @@ function pitchedRoof(mesh: MeshWriter, building: Building, metre: number, eavesM
   const long = span(west, east)
   const wide = (span(b, c) + span(d, a)) / 2
   const along: [number, number] = [(east[0] - west[0]) / long, (east[1] - west[1]) / long]
+  const inset = roof === 'cuatro aguas' ? Math.min(wide / 2, long * .36) : -EAVES_M / metre
+  return {
+    walls: [a, b, c, d], ends: [west, east], along, wide, slope: (topM - eavesM) / (wide / 2),
+    ridge: [[west[0] + along[0] * inset, west[1] + along[1] * inset], [east[0] - along[0] * inset, east[1] - along[1] * inset]],
+  }
+}
+
+const span = (a: readonly number[], b: readonly number[]) => Math.hypot(b[0] - a[0], b[1] - a[1])
+
+/** Tejado a dos o cuatro aguas sobre una huella de cuatro esquinas. */
+function pitchedRoof(mesh: MeshWriter, building: Building, metre: number, eavesM: number): void {
+  const { topM, groundM, roofColour, roofLayer, seed, roof, wall: tint } = building
+  const { walls: [a, b, c, d], ends: [west, east], ridge: [ridge1, ridge2], along, wide, slope } = pitchedFrame(building, metre, eavesM)
   const hipped = roof === 'cuatro aguas'
-  const inset = hipped ? Math.min(wide / 2, long * .36) : 0
   const out = EAVES_M / metre
-  const slope = (topM - eavesM) / (wide / 2)
-  const ridge1: [number, number] = [west[0] + along[0] * (inset || -out), west[1] + along[1] * (inset || -out)]
-  const ridge2: [number, number] = [east[0] - along[0] * (inset || -out), east[1] - along[1] * (inset || -out)]
   const low = eavesM - out * slope
   const down = Math.hypot(wide / 2 * metre, topM - eavesM) * ROOF_STEPS
   const origin = ROOF_ORIGIN_M * ROOF_STEPS
@@ -398,39 +508,19 @@ export function buildTile(buildings: readonly Building[], tileY: number): TileMe
   const metre = metresPerUnit(tileY)
   const mesh = new MeshWriter()
   const groups: Building[][] = Array.from({ length: CHUNKS * CHUNKS }, () => [])
-  // Los lados pegados a otro edificio no se ven, o solo asoman por encima del vecino.
-  const sides = new Map<number, number>()
-  const eaves = new Map<Building, number>()
-  for (const building of buildings) {
-    groups[chunkOf(building.centre)].push(building)
-    const eavesM = eavesOf(building, metre)
-    eaves.set(building, eavesM)
-    if (building.baseM > 0) continue
-    for (const ring of building.rings) {
-      for (let index = 0, last = ring.length - 2; index < ring.length; last = index, index += 2) {
-        const key = sideKey(ring[last], ring[last + 1], ring[index], ring[index + 1])
-        sides.set(key, Math.max(sides.get(key) ?? -Infinity, building.groundM + eavesM))
-      }
-    }
-  }
+  const sides = sidesOf(buildings, metre)
+  for (const building of buildings) groups[chunkOf(building.centre)].push(building)
   const chunks = new Float32Array(CHUNKS * CHUNKS * CHUNK_FIELDS)
   groups.forEach((group, chunk) => {
     const box = [Infinity, Infinity, -Infinity, -Infinity, Infinity, -Infinity]
     const first = mesh.indices
     for (const building of group) {
-      const eavesM = eaves.get(building)!
-      const { groundM, baseM, rings } = building
-      for (const ring of rings) {
-        for (let index = 0, last = ring.length - 2; index < ring.length; last = index, index += 2) {
-          const [ax, ay, bx, by] = [ring[last], ring[last + 1], ring[index], ring[index + 1]]
-          box[0] = Math.min(box[0], bx); box[1] = Math.min(box[1], by); box[2] = Math.max(box[2], bx); box[3] = Math.max(box[3], by)
-          if (onBorder(ax, ay, bx, by)) continue
-          const beside = (sides.get(sideKey(bx, by, ax, ay)) ?? -Infinity) - groundM
-          if (beside >= eavesM - .05) continue
-          const hidden = beside > baseM
-          wall(mesh, building, [ax, ay], [bx, by], metre, hidden ? Math.max(baseM, beside - PARAPET_M) : baseM > 0 ? baseM : -SUNK_M, eavesM, hidden && isPartyWall(building, eavesM - beside))
-        }
+      const eavesM = eavesOf(building, metre)
+      const { groundM, rings: [outline] } = building
+      for (let index = 0; index < outline.length; index += 2) {
+        box[0] = Math.min(box[0], outline[index]); box[1] = Math.min(box[1], outline[index + 1]); box[2] = Math.max(box[2], outline[index]); box[3] = Math.max(box[3], outline[index + 1])
       }
+      for (const wall of wallsOf(building, sides, eavesM)) paintWall(mesh, building, wall, metre)
       box[4] = Math.min(box[4], groundM - SUNK_M)
       box[5] = Math.max(box[5], groundM + building.topM + HUT.heightM)
       if (building.roof === 'plano') flatRoof(mesh, building, metre)
@@ -458,7 +548,7 @@ export function insetRing(ring: Ring, distance: number): Ring {
 }
 
 /** Un casetón de escalera, si cabe holgado en la azotea. */
-function hutOn({ rings, centre, axis, seed, floors, areaM2, kind }: Building, metre: number): [number, number][] | null {
+export function hutOn({ rings, centre, axis, seed, floors, areaM2, kind }: Building, metre: number): [number, number][] | null {
   if (kind === 'nave' || floors < 2 || areaM2 < 60 || (seed >>> 13) % 100 > (floors > 3 ? 85 : 45)) return null
   const half = HUT.sideM / 2 / metre * (floors > 3 ? 1.25 : 1)
   const [cos, sin] = [Math.cos(axis), Math.sin(axis)]

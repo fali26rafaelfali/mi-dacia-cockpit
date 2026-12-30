@@ -50,23 +50,24 @@ function setup() {
     getCanvasContainer: () => surface, getContainer: () => container,
     getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding,
     getSource: () => ({ setData }), scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
-    jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(), isZooming: vi.fn(() => false),
+    jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(), isZooming: vi.fn(() => false), queryTerrainElevation: vi.fn<(at: Coordinate) => number | null>(() => 12),
   }
   const node = document.createElement('div')
   const marker = { getElement: () => node, setLngLat: vi.fn<(coordinate: Coordinate) => void>() }
   const memory: CameraMemory = { follow: false, manualZoom: null, playing: false }
   const live = { current: pose(route, 100, { isPlaying: false, speedKph: 0 }) }
   const onAwayChange = vi.fn()
+  const onCloseChange = vi.fn()
   const car = document.createElement('div')
   const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number) => void>() }
   const ground = document.createElement('div')
-  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
+  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange, onCloseChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]
   const pointer = (type: string, pointerId: number, clientX: number, isPrimary = pointerId === 1) => {
     surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
   }
   document.body.append(surface)
-  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, setData, events, onAwayChange, start, carAt, pointer }
+  return { map, view, live, memory, marker, node, car, carCanvas, ground, surface, setData, events, onAwayChange, onCloseChange, start, carAt, pointer }
 }
 
 function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
@@ -426,4 +427,70 @@ test('desde lejos no se inventa la altitud', () => {
   expect(onElevation).toHaveBeenLastCalledWith(null)
   expect(onElevation).not.toHaveBeenCalledWith(-230)
   camera.stop()
+})
+
+test('de cerca se ofrece entrar; dentro se ve desde el asiento, el volante sigue la curva y al salir todo vuelve', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 100)
+  expect(scene.onCloseChange).toHaveBeenLastCalledWith(true)
+  const outside = { zoom: scene.view.zoom, pitch: scene.view.pitch }
+
+  let steer = 0
+  camera.sit({ fovDeg: 40, heightPx: 400, onSteer: (degrees) => { steer = degrees } })
+  drive(scene, 3, 156)
+  expect(scene.onCloseChange).toHaveBeenLastCalledWith(false)
+  expect(scene.view.pitch).toBeCloseTo(90, 0)
+  expect(Math.abs(angleBetween(scene.view.bearing, 6))).toBeLessThan(.1)
+  expect(Math.abs(steer)).toBeLessThan(1)
+  // El mapa mira a 60 m por delante del coche, que es donde están los ojos.
+  expect(distanceBetween(scene.view.center, scene.carAt())).toBeCloseTo(60, 0)
+  expect((scene.view as unknown as { elevation: number }).elevation).toBeCloseTo(13.45, 1)
+
+  // Los gestos no sacan a nadie del coche.
+  scene.surface.dispatchEvent(new WheelEvent('wheel', { deltaY: 900, cancelable: true }))
+  scene.pointer('pointerdown', 1, 100)
+  scene.pointer('pointerdown', 2, 200)
+  scene.pointer('pointermove', 2, 120)
+  scene.pointer('pointerup', 1, 100)
+  scene.pointer('pointerup', 2, 120)
+  expect(scene.memory.manualZoom).toBeNull()
+
+  // La esquina, a la derecha: el volante gira de sobra, sin saltos, y luego vuelve al centro.
+  let [most, jump, before] = [0, 0, steer]
+  drive(scene, 14, 500, undefined, () => {
+    most = Math.max(most, steer)
+    jump = Math.max(jump, Math.abs(steer - before))
+    before = steer
+  })
+  expect(most).toBeGreaterThan(120)
+  expect(jump).toBeLessThan(40)
+  expect(Math.abs(steer)).toBeLessThan(3)
+  expect(Math.abs(angleBetween(scene.view.bearing, 96))).toBeLessThan(2)
+
+  camera.sit(null)
+  drive(scene, 2, 695)
+  expect(scene.view.zoom).toBeCloseTo(outside.zoom, 0)
+  expect(scene.view.pitch).toBeCloseTo(outside.pitch, 0)
+  expect(distanceBetween(scene.view.center, scene.carAt())).toBeLessThan(.01)
+  expect(scene.onCloseChange).toHaveBeenLastCalledWith(true)
+})
+
+test('en una cuesta los ojos suben con el suelo y nunca quedan debajo', () => {
+  const scene = setup()
+  const ground = ([, latitude]: Coordinate) => 12 + Math.max(0, distanceBetween(START, [START[0], latitude]) - 150) * .09
+  scene.map.queryTerrainElevation.mockImplementation(ground)
+  const camera = scene.start()
+  drive(scene, 2, 100)
+  camera.sit({ fovDeg: 40, heightPx: 400, onSteer: () => {} })
+  let [lowest, highest] = [Infinity, -Infinity]
+  drive(scene, 20, 128, undefined, () => {
+    const { elevation, pitch } = scene.view as unknown as { elevation: number; pitch: number }
+    const eye = elevation + 60 * Math.cos(pitch * Math.PI / 180) - ground(scene.carAt())
+    lowest = Math.min(lowest, eye)
+    highest = Math.max(highest, eye)
+  })
+  expect(lowest).toBeGreaterThan(.85)
+  expect(highest).toBeLessThan(2.2)
+  expect(scene.view.pitch).toBeGreaterThan(94)
 })

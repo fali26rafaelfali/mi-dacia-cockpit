@@ -8,6 +8,7 @@ import { distanceBetween } from './route'
 import { showTravelled } from './routeLayers'
 import { createPacer } from './pacer'
 import { laneMeasures } from './scale'
+import { SEAT_ZOOM, seatCamera, steeringFor, type SeatView } from './seatView'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
 import { angleBetween, chaseCoordinate, chaseDistance, followsRoute, moveCoordinate, routeHeading, sliceRoute, spring } from './vehicleMotion'
@@ -34,6 +35,11 @@ const ZOOM_STIFFNESS = 1.8
 /** Lo que se adelanta la vista: menos de lo que tarda en girar, para que se vea al coche meterse en la curva. */
 const VIEW_AHEAD_S = .35
 const TRAIL_M = 3_000
+/** Desde el asiento: la altura del suelo y la cuesta se siguen con suavidad, que el relieve viene a trozos. */
+const GROUND_STIFFNESS = 7
+const SLOPE_STIFFNESS = 2.5
+const MAX_SLOPE_DEG = 9
+const WHEEL_STIFFNESS = 9
 /** En un móvil las etiquetas ocupan media pantalla: ahí el coche va más arriba para que no lo tapen. */
 const NARROW_MAP_PX = 480
 
@@ -48,6 +54,8 @@ export interface CameraMemory {
   /** Zoom puesto a mano; null si lo elige la app según la velocidad. */
   manualZoom: number | null
   playing: boolean
+  /** Sentado dentro del coche; null si se ve desde fuera. */
+  seat?: SeatView | null
   /** Dónde se veía el coche, para seguir desde ahí con la ruta nueva. */
   vehicle?: { position: Coordinate; heading: number }
 }
@@ -58,6 +66,8 @@ export interface DriveCamera {
   follow(zoom: number | null): void
   /** Deja el mapa suelto, sin seguir al coche. */
   release(): void
+  /** Entra en el coche o, con null, vuelve a verlo desde fuera como estaba. */
+  sit(view: SeatView | null): void
   stop(): void
 }
 
@@ -79,6 +89,8 @@ export interface DriveMapOptions {
   onElevation?: (metres: number | null) => void
   /** El usuario ha movido el mapa o cambiado el zoom: hay que ofrecerle volver. */
   onAwayChange?: (away: boolean) => void
+  /** El coche se ve tan de cerca que se puede ofrecer entrar. */
+  onCloseChange?: (close: boolean) => void
 }
 
 // Un indicador de navegación siempre visible no necesita leer la profundidad GPU.
@@ -101,7 +113,7 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
 }
 
 /** Un único reloj visual para coche y cámara, independiente de los renders de React. */
-export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
+export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange, onCloseChange }: DriveMapOptions): DriveCamera {
   const { points } = route
   const path = drivePath(route)
   const lane = laneMeasures(points[0].coordinate[1])
@@ -140,6 +152,15 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   let blend: { from: CameraPose; elapsedS: number } | null = null
   let maneuverM = Number.POSITIVE_INFINITY
   let away = false
+  let offered = false
+
+  // Asiento
+  let groundM: number | null = null
+  let groundSpeed = 0
+  let slope = 0
+  let slopeSpeed = 0
+  let steer = 0
+  let steerSpeed = 0
 
   // Dedos
   const pointers = new Map<number, { x: number; y: number }>()
@@ -193,6 +214,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
   }
 
   const present = () => {
+    if (memory.seat) return
     const mapZoom = map.getZoom()
     // Histéresis para que pin/coche no parpadeen cerca del umbral.
     closeView = closeView ? mapZoom >= 15.4 : mapZoom >= 15.5
@@ -300,6 +322,51 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     map.jumpTo({ ...view, center: [...center], padding: { top, right: 0, bottom: 0, left: 0 } })
   }
 
+  const elevationAt = (aheadM: number) => {
+    const metres = map.queryTerrainElevation([...moveCoordinate(shown, heading, aheadM)])
+    return metres !== null && Number.isFinite(metres) ? metres : null
+  }
+
+  const moveSeat = (view: SeatView, dt: number) => {
+    // El muelle va siempre algo por detrás: en una cuesta la cámara acabaría bajo el suelo si no se mira por delante.
+    const lead = shownSpeed * 2 / GROUND_STIFFNESS
+    const near = [-5, 0, 5].map((step) => elevationAt(lead + step))
+    const known = near.filter((value) => value !== null)
+    const goal = known.length ? known.reduce((sum, value) => sum + value, 0) / known.length : groundM ?? 0
+    const climb = Math.atan2((elevationAt(20) ?? goal) - (elevationAt(-6) ?? goal), 26) * 180 / Math.PI
+    if (groundM === null) {
+      groundM = goal
+      slope = Math.max(-MAX_SLOPE_DEG, Math.min(MAX_SLOPE_DEG, climb))
+    }
+    const [groundLeft, nextGroundSpeed] = spring(groundM - goal, groundSpeed, GROUND_STIFFNESS, dt)
+    // Pase lo que pase, los ojos no se meten debajo del suelo que hay justo ahí.
+    groundM = Math.max(goal + groundLeft, (elevationAt(0) ?? goal) - .5)
+    groundSpeed = nextGroundSpeed
+    const slopeGoal = Math.max(-MAX_SLOPE_DEG, Math.min(MAX_SLOPE_DEG, climb))
+    const [slopeLeft, nextSlopeSpeed] = spring(slope - slopeGoal, slopeSpeed, SLOPE_STIFFNESS, dt)
+    slope = slopeGoal + slopeLeft
+    slopeSpeed = nextSlopeSpeed
+
+    const along = alongRoute && shownM !== null
+    const steerGoal = steeringFor(along
+      ? angleBetween(routeHeading(path, shownM! - 2, 2, 2), routeHeading(path, shownM! + 4, 2, 2)) / 6
+      : shownSpeed > 1 ? headingSpeed / shownSpeed : 0)
+    const [steerLeft, nextSteerSpeed] = spring(steer - steerGoal, steerSpeed, WHEEL_STIFFNESS, dt)
+    steer = steerGoal + steerLeft
+    steerSpeed = nextSteerSpeed
+    view.onSteer(steer)
+
+    const { center, ...camera } = seatCamera(shown, heading, groundM, slope, view)
+    map.jumpTo({ ...camera, center: [...center], padding: { top: 0, right: 0, bottom: 0, left: 0 } })
+  }
+
+  const offerSeat = () => {
+    const next = !memory.seat && memory.follow && !overview?.current && map.getZoom() >= SEAT_ZOOM - (offered ? .15 : 0)
+    if (next === offered) return
+    offered = next
+    onCloseChange?.(next)
+  }
+
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick)
     if (!isDue(now)) return
@@ -316,7 +383,9 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     const touching = pointers.size > 0 && now - lastPointerAt < 4_000
     if (!memory.follow && !overview?.current && pose.isPlaying && !touching && pose.speedKph >= RETURN_SPEED_KPH && now - lastPointerAt > RETURN_AFTER_MS) startFollowing()
     // Con un dedo puesto se espera a ver si es un toque o si quiere mover el mapa.
-    if (memory.follow && !overview?.current && (!touching || pinch)) moveCamera(pose, viewHeading, dt)
+    if (memory.seat) moveSeat(memory.seat, dt)
+    else if (memory.follow && !overview?.current && (!touching || pinch)) moveCamera(pose, viewHeading, dt)
+    offerSeat()
     marker.setLngLat([...shown])
     present()
 
@@ -349,6 +418,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     lastPointerAt = performance.now()
     // Un dedo nuevo como primero significa que los anteriores ya se levantaron.
     if (event.isPrimary) pointers.clear()
+    if (memory.seat) return
     if (pointers.size === 0) gestureStartedFollowing = memory.follow
     pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
     if (pointers.size === 2 && gestureStartedFollowing) {
@@ -384,6 +454,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     reportAway()
   }
   const wheel = (event: WheelEvent) => {
+    if (memory.seat) { event.preventDefault(); return }
     if (!memory.follow || overview?.current) { lastPointerAt = performance.now(); return }
     event.preventDefault()
     const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : 1)
@@ -418,7 +489,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     cancelAnimationFrame(straightenFrame)
     straightenFrame = requestAnimationFrame(straighten)
   }
-  const doubleClick = () => zoomBy(1)
+  const doubleClick = () => { if (!memory.seat) zoomBy(1) }
 
   setNativeZoom(!memory.follow)
   carCanvas.onChange = present
@@ -442,6 +513,21 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
       startFollowing()
     },
     release: () => { release(); away = false; memory.manualZoom = null; reportAway() },
+    sit: (view) => {
+      const leaving = memory.seat && !view
+      if (!memory.seat) groundM = null
+      memory.seat = view
+      // Con el coche parado, da tiempo a que cargue el relieve de cerca y la altura quede bien.
+      busyUntil = performance.now() + 2 * SETTLE_MS
+      if (!leaving) return
+      startFollowing()
+      // Fuera otra vez de golpe, sin sobrevolar el coche: la pantalla se funde mientras tanto.
+      blend = null
+      zoom = zoomGoal
+      zoomSpeed = 0
+      bearing = heading
+      bearingSpeed = 0
+    },
     stop: () => {
       cancelAnimationFrame(frame)
       memory.vehicle = { position: shown, heading }

@@ -1,0 +1,162 @@
+import type { Map as MapLibreMap } from 'maplibre-gl'
+import { showFromInside } from './landscape'
+import { scaleRoute } from './routeLayers'
+import type { Coordinate, DriveRoute } from './types'
+import { moveCoordinate } from './vehicleMotion'
+
+/** El mapa visto desde el asiento del conductor, con el interior del coche (hecho en Blender) por delante. */
+
+/**
+ * Medidas que da modelo-coche/cabina/cabina.py al hacer la imagen, en partes de ella. Si se vuelve a hacer con otra
+ * cámara hay que copiarlas: con ellas se ponen los relojes, la pantalla y el volante justo en su sitio.
+ */
+export const CABIN = {
+  /** Lo que mira a la derecha del frente, para que quepa el salpicadero. */
+  yawDeg: 6,
+  horizon: .37,
+  /** Distancia focal, en anchos de imagen. */
+  focal: .555306,
+  /** Lo más bajo que llega un cristal. */
+  glassBottom: .7,
+  cluster: [.21016, -.012178, .344579, .013445, .126654, .608621, .036339, -.027574],
+  screen: [.133648, -.007485, .638044, -.002237, .139722, .575603, -.006045, -.014572],
+  wheel: [.357219, -.105562, .276664, .022854, .444476, .580462, .061766, -.239026],
+} as const
+/** Tamaño al que se dibuja el interior antes de ajustarlo a la pantalla. */
+export const CABIN_PX = { width: 1600, height: 900 }
+/** En pantallas estrechas se ve un trozo: entre el volante y la pantalla central. */
+const NARROW_FOCUS = .55
+/** Si la pantalla es más ancha que la imagen se recorta más por abajo que por arriba. */
+const CROP_TOP = .25
+
+/** Desde aquí de cerca se ofrece entrar en el coche. */
+export const SEAT_ZOOM = 18.3
+/** Las calles se dibujan algo más anchas que en la realidad: con los ojos un poco más altos no se nota. */
+const EYE_M = 1.4
+const EYE_LEFT_M = .4
+/** Distancia al punto que MapLibre toma como centro. Más lejos carga menos detalle; más cerca, corta lo próximo. */
+const LOOK_M = 60
+const METRES_PER_PIXEL = 78_271.517
+const LEVEL_DEG = .05
+
+export const cabinImage = (name: 'cabina' | 'volante') => `${import.meta.env.BASE_URL}${name}.webp`
+
+/** Para que al entrar ya estén cargadas. */
+export function preloadCabin(): void {
+  for (const name of ['cabina', 'volante'] as const) new Image().src = cabinImage(name)
+}
+
+export interface Box { left: number; top: number; width: number; height: number }
+export interface CabinLayout {
+  image: Box
+  /** Donde va el mapa: centrado en el punto de fuga y tapando todos los cristales. */
+  map: Box
+  fovDeg: number
+}
+
+export function cabinLayout(width: number, height: number): CabinLayout {
+  const imageWidth = Math.max(width, height * CABIN_PX.width / CABIN_PX.height)
+  const imageHeight = imageWidth * CABIN_PX.height / CABIN_PX.width
+  const left = -Math.min(imageWidth - width, Math.max(0, imageWidth * NARROW_FOCUS - width / 2))
+  const top = -(imageHeight - height) * CROP_TOP
+  const vanishing = { x: left + imageWidth / 2, y: top + imageHeight * CABIN.horizon }
+  const half = {
+    x: Math.max(vanishing.x, width - vanishing.x),
+    y: Math.max(vanishing.y, Math.min(height, top + imageHeight * CABIN.glassBottom) - vanishing.y),
+  }
+  return {
+    image: { left, top, width: imageWidth, height: imageHeight },
+    map: { left: vanishing.x - half.x, top: vanishing.y - half.y, width: half.x * 2, height: half.y * 2 },
+    fovDeg: 2 * Math.atan(half.y / (CABIN.focal * imageWidth)) * 180 / Math.PI,
+  }
+}
+
+/** Pone un elemento de ese tamaño sobre una superficie del interior, con su perspectiva. */
+export function placeOn([a, b, c, d, e, f, g, h]: readonly number[], width: number, height: number): string {
+  const { width: W, height: H } = CABIN_PX
+  return `matrix3d(${[a * W / width, d * H / width, 0, g / width, b * W / height, e * H / height, 0, h / height, 0, 0, 1, 0, c * W, f * H, 0, 1].map((value) => Number(value.toFixed(8))).join(',')})`
+}
+
+export interface SeatView {
+  fovDeg: number
+  heightPx: number
+  /** Giro del volante, a la derecha en positivo. */
+  onSteer(degrees: number): void
+}
+
+/** Cámara en los ojos del conductor. MapLibre la pide por el punto al que mira. */
+export function seatCamera(car: Coordinate, headingDeg: number, groundM: number, slopeDeg: number, { fovDeg, heightPx }: Pick<SeatView, 'fovDeg' | 'heightPx'>) {
+  // A 90 grados justos MapLibre no acierta a colocar los símbolos y llena la memoria en segundos.
+  const pitch = 90 + (Math.abs(slopeDeg) < LEVEL_DEG ? LEVEL_DEG : slopeDeg)
+  const bearing = headingDeg + CABIN.yawDeg
+  const eye = moveCoordinate(car, headingDeg - 90, EYE_LEFT_M)
+  const tilt = pitch * Math.PI / 180
+  const center = moveCoordinate(eye, bearing, LOOK_M * Math.sin(tilt))
+  const pixelsPerMetre = heightPx / 2 / Math.tan(fovDeg * Math.PI / 360) / LOOK_M
+  return {
+    center, bearing, pitch,
+    elevation: groundM + EYE_M - LOOK_M * Math.cos(tilt),
+    zoom: Math.log2(pixelsPerMetre * METRES_PER_PIXEL * Math.cos(center[1] * Math.PI / 180)),
+  }
+}
+
+const WHEELBASE_M = 2.6
+/** Vueltas de volante por cada grado de las ruedas. */
+const STEERING_RATIO = 15.5
+const MAX_STEER_DEG = 430
+
+/** Lo que hay que girar el volante para una curva, en grados de rumbo por metro. */
+export function steeringFor(degreesPerMetre: number): number {
+  const wheels = Math.atan(degreesPerMetre * Math.PI / 180 * WHEELBASE_M) * 180 / Math.PI
+  return Math.max(-MAX_STEER_DEG, Math.min(MAX_STEER_DEG, wheels * STEERING_RATIO))
+}
+
+const ASPHALT = '#63676c'
+const KERB = '#a39d92'
+const usual = new WeakMap<MapLibreMap, { maxPitch: number; maxZoom: number; fovDeg: number; restore: (() => void)[] }>()
+
+/** Desde dentro la calle es de asfalto y sobran los rótulos, que saldrían flotando por delante de los ojos. */
+function dressStreets(map: MapLibreMap): (() => void)[] {
+  const restore: (() => void)[] = []
+  const paint = (id: string, color: string) => {
+    const before = map.getPaintProperty(id, 'line-color')
+    map.setPaintProperty(id, 'line-color', color)
+    restore.push(() => map.setPaintProperty(id, 'line-color', before))
+  }
+  for (const layer of map.getStyle().layers) {
+    const from = 'source-layer' in layer ? layer['source-layer'] : undefined
+    if (!from) continue
+    if (layer.type === 'symbol' && layer.layout?.visibility !== 'none') {
+      map.setLayoutProperty(layer.id, 'visibility', 'none')
+      restore.push(() => map.setLayoutProperty(layer.id, 'visibility', 'visible'))
+    } else if (layer.type === 'line' && from === 'transportation' && !/rail|path|pedestrian/.test(layer.id)) {
+      paint(layer.id, layer.id === 'lane-centre' ? '#ffffff' : layer.id.endsWith('_casing') ? KERB : ASPHALT)
+    }
+  }
+  return restore
+}
+
+export function enterSeat(map: MapLibreMap, route: DriveRoute): void {
+  if (usual.has(map)) return
+  usual.set(map, { maxPitch: map.getMaxPitch(), maxZoom: map.getMaxZoom(), fovDeg: map.getVerticalFieldOfView(), restore: dressStreets(map) })
+  map.setCenterClampedToGround(false)
+  map.setMaxPitch(110)
+  map.setMaxZoom(24)
+  map.dragPan.disable()
+  scaleRoute(map, route, true)
+  showFromInside(map, true)
+}
+
+export function leaveSeat(map: MapLibreMap, route: DriveRoute): void {
+  const before = usual.get(map)
+  if (!before) return
+  usual.delete(map)
+  before.restore.forEach((undo) => undo())
+  map.setVerticalFieldOfView(before.fovDeg)
+  map.setMaxPitch(before.maxPitch)
+  map.setMaxZoom(before.maxZoom)
+  map.setCenterClampedToGround(true)
+  map.dragPan.enable()
+  scaleRoute(map, route, false)
+  showFromInside(map, false)
+}

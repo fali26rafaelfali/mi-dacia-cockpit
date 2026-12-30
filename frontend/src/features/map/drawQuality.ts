@@ -1,10 +1,11 @@
-/** 2: todo. 1: sin sombras ni pretiles. 0: volúmenes con su color, sin fachadas. */
-export type DrawQuality = 0 | 1 | 2
+/** 3: todo. 2: sin el relieve de cerca. 1: además, sin sombras ni pretiles. 0: volúmenes con su color, sin fachadas. */
+export type DrawQuality = 0 | 1 | 2 | 3
 
 const SAMPLE = 45
 /** Tiempo medio por imagen a partir del cual se baja de cada nivel. */
 const TOO_SLOW_MS = {
-  /** No llega a 60 por segundo: se quitan los adornos. */
+  /** No llega a 60 por segundo: se quitan los adornos, primero los que más cuestan. */
+  3: 23,
   2: 23,
   /** Ni siquiera aguanta 30, que es a lo que va el mapa cuando no puede con 60. */
   1: 40,
@@ -18,7 +19,7 @@ const PAUSE_MS = 250
  * Aligera los edificios si la tablet no puede con ellos. Solo baja: subir y bajar cada poco se notaría
  * más que dejarlos sencillos.
  */
-export function createDrawQuality(start: DrawQuality = 2): { level(): DrawQuality; frame(now: number, busy: boolean): void } {
+export function createDrawQuality(start: DrawQuality = 3): { level(): DrawQuality; frame(now: number, busy: boolean): void } {
   let level = start
   let last = Number.NEGATIVE_INFINITY
   let since = 0
@@ -37,7 +38,7 @@ export function createDrawQuality(start: DrawQuality = 2): { level(): DrawQualit
       frames = 0
       slow = (now - since) / SAMPLE > TOO_SLOW_MS[level] ? slow + 1 : 0
       if (slow < PATIENCE) return
-      level = level === 2 ? 1 : 0
+      level = (level - 1) as DrawQuality
       slow = 0
     },
   }

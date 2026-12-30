@@ -6,11 +6,19 @@
 export type Colour = readonly [red: number, green: number, blue: number]
 export type BuildingKind = 'casa' | 'bloque' | 'oficina' | 'nave' | 'caseta'
 
-/** Casillas de la hoja de texturas, en el orden en que las monta `hoja.py`. */
-export const SHEET_LAYER = { balcones: 0, ventanas: 1, casa: 2, moderno: 3, nave: 4, liso: 5, bajos: 6, teja: 7, terraza: 8, tela: 9, chapa: 10 } as const
-export const SHEET_LAYERS = 11
-/** Filas de la casilla de bajos, desde abajo. */
+/**
+ * Casillas de la hoja de texturas, en el orden en que las monta `hoja.py`. Las once primeras son fachadas
+ * y tienen además sus piezas con relieve; de bajos hay tres juegos seguidos.
+ */
+export const SHEET_LAYER = { forja: 0, llana: 1, cierro: 2, balcones: 3, ventanas: 4, nuevo: 5, oficina: 6, nave: 7, bajos: 8, liso: 11, teja: 12, terraza: 13, tela: 14, chapa: 15 } as const
+export const SHEET_LAYERS = 16
+export const FACADE_LAYERS = 11
+export const GROUND_SETS = 3
+/** Filas de cada casilla de bajos, desde abajo. */
 export const GROUND_ROW = { comercio: 0, vivienda: 1, portal: 2, taller: 3 } as const
+
+/** De qué está hecha la pared, visto de cerca. */
+export const FINISH = { revoco: 0, ladrillo: 1, chapa: 2 } as const
 
 /** Altura del pretil que rodea las azoteas. */
 export const PARAPET_M = .95
@@ -40,6 +48,7 @@ export interface BuildingLook {
   layer: number
   groundRow: number
   wall: Colour
+  finish: number
   roof: 'plano' | 'cuatro aguas' | 'dos aguas'
   roofLayer: number
   roofColour: Colour
@@ -53,7 +62,9 @@ const colours = (list: string) => list.split(' ').map(hex)
 
 /** Los blancos se repiten porque son lo que más hay. */
 const HOUSE_WALLS = colours('#f3f0e8 #f3f0e8 #eeeae0 #eeeae0 #f5f3ee #e9e2d3 #e9e2d3 #ebdcc0 #e2c893 #d8b283 #ddb59d #e4ccbd #d3cfc6 #d6dcdc')
-const BLOCK_WALLS = colours('#e8e1d3 #e8e1d3 #ddd3c0 #e6e4de #d5c2a2 #cfc7ba #bd8263 #ad7455 #c79274 #d8bb9d #cdd1d1 #ebe6da')
+const BLOCK_WALLS = colours('#e8e1d3 #e8e1d3 #ddd3c0 #e6e4de #d5c2a2 #cfc7ba #d8bb9d #cdd1d1 #ebe6da')
+/** Ladrillo visto, el de los bloques de los setenta. */
+const BRICK_WALLS = colours('#bd8263 #ad7455 #c79274 #a8694c #b98a6a')
 const OFFICE_WALLS = colours('#d8dcde #c4cbd0 #e2dfd8 #cfc9bd')
 const SHED_WALLS = colours('#d5d9dc #c3cacf #dfded8 #b9c2c7 #d6d0c2 #c9d0c8')
 const TILE_ROOFS = colours('#b4694a #a95d41 #bd7755 #9f6147 #b87f61')
@@ -108,6 +119,10 @@ function kindFor({ areaM2, heightM, rectangular, corners, landuse, seed }: Build
   return heightM >= 10 && areaM2 > 320 ? 'bloque' : 'casa'
 }
 
+/** Las plantas de una casa. Aparte porque en una manzana dibujada de una pieza cada tramo lleva las suyas. */
+export const houseLayer = (seed: number) => { const dice = (seed >>> 5) % 100; return dice < 34 ? SHEET_LAYER.forja : dice < 76 ? SHEET_LAYER.llana : SHEET_LAYER.cierro }
+export const houseGround = (seed: number) => (seed >>> 21) % 100 < 12 ? GROUND_ROW.comercio : GROUND_ROW.vivienda
+
 export function lookFor(facts: BuildingFacts): BuildingLook {
   const { seed, areaM2, heightM, corners, hasYards, rectangular } = facts
   const kind = kindFor(facts)
@@ -118,18 +133,22 @@ export function lookFor(facts: BuildingFacts): BuildingLook {
     : kind === 'casa' && areaM2 > 32 && areaM2 < 420 && dice < (heightM <= 9 ? 42 : 18) ? (dice % 3 ? 'cuatro aguas' : 'dos aguas')
     : 'plano'
   const parapet = roof === 'plano' && kind !== 'caseta' && heightM > 2.8
-  const walls = { casa: HOUSE_WALLS, bloque: BLOCK_WALLS, oficina: OFFICE_WALLS, nave: SHED_WALLS, caseta: HOUSE_WALLS }[kind]
+  const layer = kind === 'casa' ? houseLayer(seed) : kind === 'nave' ? SHEET_LAYER.nave : kind === 'oficina' ? SHEET_LAYER.oficina : kind === 'caseta' ? SHEET_LAYER.liso
+    : (seed >>> 5) % 100 < 42 ? SHEET_LAYER.balcones : (seed >>> 5) % 100 < 78 ? SHEET_LAYER.ventanas : SHEET_LAYER.nuevo
+  const real = realColour(facts.colour)
+  const brick = kind === 'bloque' && layer !== SHEET_LAYER.nuevo && (real ? real[0] > real[2] + 45 : (seed >>> 15) % 100 < (layer === SHEET_LAYER.balcones ? 50 : 22))
+  const walls = brick ? BRICK_WALLS : { casa: HOUSE_WALLS, bloque: BLOCK_WALLS, oficina: OFFICE_WALLS, nave: SHED_WALLS, caseta: HOUSE_WALLS }[kind]
   const paved = (seed >>> 17) % 10 < (kind === 'casa' ? 5 : 4)
   const flatLayer = kind === 'nave' ? SHEET_LAYER.chapa : paved ? SHEET_LAYER.terraza : SHEET_LAYER.tela
   return {
     kind, roof, parapet,
     floors: floorsFor(heightM - (parapet ? PARAPET_M : 0)),
-    layer: kind === 'casa' ? SHEET_LAYER.casa : kind === 'nave' ? SHEET_LAYER.nave : kind === 'oficina' ? SHEET_LAYER.moderno
-      : kind === 'caseta' ? SHEET_LAYER.liso : (seed >>> 5) % 2 ? SHEET_LAYER.balcones : SHEET_LAYER.ventanas,
+    layer,
     groundRow: kind === 'nave' ? GROUND_ROW.taller
-      : kind === 'casa' ? ((seed >>> 21) % 100 < 12 ? GROUND_ROW.comercio : GROUND_ROW.vivienda)
+      : kind === 'casa' ? houseGround(seed)
       : (seed >>> 21) % 100 < 45 ? GROUND_ROW.comercio : GROUND_ROW.portal,
-    wall: realColour(facts.colour) ?? pick(walls, seed, 3),
+    wall: real ?? pick(walls, seed, 3),
+    finish: brick ? FINISH.ladrillo : kind === 'nave' ? FINISH.chapa : FINISH.revoco,
     roofLayer: roof === 'plano' ? flatLayer : kind === 'nave' ? SHEET_LAYER.chapa : SHEET_LAYER.teja,
     roofColour: kind === 'nave' ? pick(METAL_ROOFS, seed, 12) : roof !== 'plano' ? pick(TILE_ROOFS, seed, 12)
       : paved ? pick(TERRACES, seed, 12) : pick(PALE_ROOFS, seed, 12),

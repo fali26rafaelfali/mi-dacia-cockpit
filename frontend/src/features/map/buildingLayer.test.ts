@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import { boxInView, cameraOf, tileMatrix } from './buildingLayer'
+import { boxInView, tileMatrix } from './buildingLayer'
+import { cameraOf } from './buildingProgram'
 import { horizonAt } from './skyLayer'
 
 /** Matriz de una cámara en `eye` que mira hacia el norte (y negativa) bajando `downDeg` grados. Por columnas, como MapLibre. */

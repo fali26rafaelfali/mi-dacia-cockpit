@@ -5,7 +5,7 @@ import type { Coordinate } from '../map/types'
 /*
  * Normas del buscador público de OpenStreetMap (operations.osmfoundation.org/policies/nominatim):
  * prohíbe buscar mientras se escribe, permite una consulta por segundo como mucho y pide no repetirlas.
- * Por eso aquí solo se busca cuando alguien pulsa Buscar.
+ * Por eso aquí solo se busca cuando alguien pulsa Buscar. Las sugerencias al escribir van aparte, en suggest.ts.
  */
 const MIN_GAP_MS = 1_000
 const TIMEOUT_MS = 12_000
@@ -18,7 +18,7 @@ const MAX_SHOWN = 8
 const FAR_M = 150_000
 /** El casco y el término municipal del mismo pueblo no están más lejos que esto. */
 const SAME_TOWN_M = 30_000
-const HOUSE_NUMBER = /(?<!\d\.)\b\d{1,4}\b(?!\.\d)/
+export const HOUSE_NUMBER = /(?<!\d\.)\b\d{1,4}\b(?!\.\d)/
 /** «36.1408, -5.4530», como los da cualquier mapa; también con coma decimal. */
 const COORDINATES = /^\(?(-?\d{1,2}[.,]\d+)\s*[,;\s]\s*(-?\d{1,3}[.,]\d+)\)?$/
 
@@ -47,7 +47,7 @@ const SERVICES: readonly (readonly [string, string, string])[] = [
   ['playas?', 'natural=beach', 'Playa'],
 ]
 
-interface GeocodeResult {
+export interface GeocodeResult {
   name?: string
   display_name?: string
   category?: string
@@ -74,9 +74,17 @@ let lastRequestAt = 0
 
 const plain = (text: string) => text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLocaleLowerCase('es')
 
-/** Unos 50 km a cada lado de un punto redondeado al cuarto de grado: sale antes lo de la zona sin mandar dónde está el coche. */
-export function areaAround([longitude, latitude]: Coordinate, step = .25, half = .5): string {
-  const [x, y] = [longitude, latitude].map((value) => Math.round(value / step) * step)
+/** Las palabras que cuentan de lo escrito: sin artículos ni números. */
+export const searchWords = (query: string) => plain(query).split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SKIPPED_WORDS.has(word) && !/^\d+$/.test(word))
+/** Si alguna palabra del texto empieza así; el texto puede llevar tildes, la palabra ya no. */
+export const textHas = (text: string, word: string) => ` ${plain(text).replace(/[^\p{L}\p{N}]+/gu, ' ')}`.includes(` ${word}`)
+
+/** Un punto redondeado al cuarto de grado: para dar preferencia a la zona sin mandar dónde está el coche. */
+export const roundedCentre = ([longitude, latitude]: Coordinate, step = .25) => [longitude, latitude].map((value) => Number((Math.round(value / step) * step).toFixed(2)))
+
+/** Unos 50 km a cada lado de ese punto: sale antes lo de la zona. */
+export function areaAround(near: Coordinate, step = .25, half = .5): string {
+  const [x, y] = roundedCentre(near, step)
   return [x - half, y + half, x + half, y - half].map((value) => Number(value.toFixed(2))).join(',')
 }
 
@@ -101,16 +109,15 @@ function prefer<T>(list: T[], good: (item: T) => boolean): T[] {
 
 export function parseSearch(results: unknown, near: Coordinate, query = '', kind?: string): Destination[] {
   if (!Array.isArray(results)) return []
-  const words = plain(query).split(/[^\p{L}\p{N}]+/u).filter((word) => word && !SKIPPED_WORDS.has(word) && !/^\d+$/.test(word))
+  const words = searchWords(query)
   const useful = prefer(prefer(results as GeocodeResult[], ({ type = '' }) => !STOPS.includes(type)), ({ type }) => type !== 'service')
   const found = useful.flatMap((result, index) => {
     const coordinate: Coordinate = [Number.parseFloat(result.lon ?? ''), Number.parseFloat(result.lat ?? '')]
     const text = describe(result, kind)
     if (!text || !coordinate.every(Number.isFinite)) return []
     const label = plain(text.label)
-    const has = (where: string, word: string) => ` ${where.replace(/[^\p{L}\p{N}]+/gu, ' ')}`.includes(` ${word}`)
-    const inLabel = words.filter((word) => has(label, word)).length
-    const inAll = words.filter((word) => has(`${label} ${plain(text.address ?? '')}`, word)).length
+    const inLabel = words.filter((word) => textHas(text.label, word)).length
+    const inAll = words.filter((word) => textHas(`${text.label} ${text.address ?? ''}`, word)).length
     const isTown = TOWNS.includes(result.addresstype ?? '') && inLabel === words.length
     const isArea = AREAS.includes(result.addresstype ?? '')
     const distance = distanceBetween(near, coordinate)
@@ -158,6 +165,9 @@ function typedService(query: string): { tag: string; kind: string; where: string
   }
   return null
 }
+
+/** Solo «farmacia» o «gasolinera cercana», sin decir cuál ni dónde. */
+export const isNearbyService = (query: string) => typedService(query)?.where === ''
 
 export async function searchPlaces(query: string, near: Coordinate, signal: AbortSignal): Promise<Destination[]> {
   const point = typedPoint(query)

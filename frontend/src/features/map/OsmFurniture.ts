@@ -344,7 +344,7 @@ function navigationBadge(source: ImageData, label: string, accent: string): Imag
   return context.getImageData(0, 0, 144, 176)
 }
 
-function routeBounds(route: DriveRoute, buffer = .006): [number, number, number, number] {
+export function routeBounds(route: DriveRoute, buffer = .006): [number, number, number, number] {
   const longitudes = route.points.map((point) => point.coordinate[0])
   const latitudes = route.points.map((point) => point.coordinate[1])
   return [

@@ -1,10 +1,75 @@
-import type { GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
-import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
+import type { Map as MapLibreMap } from 'maplibre-gl'
+import { drivePath } from './drivePath'
+import { autoZoom, blendCamera, CAR_COLUMNS, carOnScreen, pitchForZoom, type CameraPose } from './followCamera'
 import { updateNextManeuver } from './Maneuvers3D'
+import { getNavigationInstruction } from './navigation'
+import { distanceBetween } from './route'
+import { showTravelled } from './routeLayers'
+import { createPacer } from './pacer'
+import { laneMeasures } from './scale'
+import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
+import { pointAtDistance } from './useDemoDrive'
+import { angleBetween, chaseCoordinate, chaseDistance, moveCoordinate, OTHER_DIRECTION_DEG, routeHeading, sliceRoute, smoothAngle, spring } from './vehicleMotion'
+
+/** Sin datos nuevos del GPS el coche sigue como mucho este tiempo (túneles). */
+const MAX_PREDICTION_S = 2
+const BLEND_S = .9
+/** Tras mover el mapa con el dedo, vuelve solo al coche si se está circulando. */
+const RETURN_AFTER_MS = 10_000
+const RETURN_SPEED_KPH = 5
+const MIN_ZOOM = 4
+const MAX_ZOOM = 21
+/** Lado en App.css de cada imagen del coche, que abarca 5,2 m, y ancho de la carrocería dentro de ella. */
+const CAR_FRAME_PX = 160
+const CAR_BODY_PX = CAR_FRAME_PX * 1.85 / 5.2
+/** Rapidez con la que la cámara gira hacia la calle y ajusta el zoom por velocidad. */
+const TURN_STIFFNESS = 5
+const ZOOM_STIFFNESS = 1.8
+const TRAIL_M = 3_000
+/** En un móvil las etiquetas ocupan media pantalla: ahí el coche va más arriba para que no lo tapen. */
+const NARROW_MAP_PX = 480
 
 interface VehicleMarker {
   getElement(): HTMLElement
   setLngLat(coordinate: Coordinate): void
+}
+
+/** Lo que se conserva al recalcular la ruta: nadie espera que cambie la vista por eso. */
+export interface CameraMemory {
+  follow: boolean
+  /** Zoom puesto a mano; null si lo elige la app según la velocidad. */
+  manualZoom: number | null
+  playing: boolean
+  /** Dónde se veía el coche, para seguir desde ahí con la ruta nueva. */
+  vehicle?: { position: Coordinate; heading: number }
+}
+
+export interface DriveCamera {
+  zoomBy(levels: number): void
+  /** Vuelve al coche, con un zoom fijo o con el automático (null). */
+  follow(zoom: number | null): void
+  /** Deja el mapa suelto, sin seguir al coche. */
+  release(): void
+  stop(): void
+}
+
+export interface DriveMapOptions {
+  map: MapLibreMap
+  marker: VehicleMarker
+  /** Coche visto de cerca, su imagen con todos los ángulos y la luz de sus faros sobre el suelo. */
+  car: HTMLElement
+  carSprite: HTMLElement
+  beam: HTMLElement
+  /** Coche dentro del círculo, para ver el mapa de lejos. */
+  pinCar: HTMLElement
+  route: DriveRoute
+  live: { current: DriveTelemetry }
+  memory: CameraMemory
+  landscape?: { current: boolean }
+  overview?: { current: boolean }
+  onElevation?: (metres: number) => void
+  /** El usuario ha movido el mapa o cambiado el zoom: hay que ofrecerle volver. */
+  onAwayChange?: (away: boolean) => void
 }
 
 // Un indicador de navegación siempre visible no necesita leer la profundidad GPU.
@@ -26,123 +91,315 @@ export function createVehicleMarker(map: MapLibreMap, node: HTMLElement, initial
   }
 }
 
-export function smoothAngle(from: number, to: number, dt: number, seconds: number): number {
-  return from + (((to - from + 540) % 360) - 180) * (1 - Math.exp(-dt / seconds))
-}
+const clampZoom = (zoom: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, zoom))
 
 /** Un único reloj visual para coche y cámara, independiente de los renders de React. */
-export function animateDriveMap(map: MapLibreMap, marker: VehicleMarker, car: HTMLImageElement,
-  route: DriveRoute, live: { current: DriveTelemetry }, reportElevation?: (meters: number) => void,
-  landscape?: { current: boolean }, overview?: { current: boolean }): () => void {
+export function animateDriveMap({ map, marker, car, carSprite, beam, pinCar, route, live, memory, landscape, overview, onElevation, onAwayChange }: DriveMapOptions): DriveCamera {
+  const { points } = route
+  const path = drivePath(route)
+  const lane = laneMeasures(points[0].coordinate[1])
+  const isDue = createPacer()
+  const node = marker.getElement()
+  const surface = map.getCanvasContainer()
   let frame = 0
   let previousTime = performance.now()
+  let busyUntil = 0
+
+  // Coche
   let lastPose: DriveTelemetry | undefined
+  let poseAt = previousTime
+  let alongRoute: boolean | null = null
+  let shownM: number | null = null
+  let shownSpeed = 0
+  let freePosition: Coordinate | null = null
+  let shown: Coordinate = memory.vehicle?.position ?? live.current.coordinate
+  /** Lo que queda por corregir al pasar de la ruta al GPS suelto, o al revés, para que no dé un salto. */
+  let leftover: [number, number] = [0, 0]
+  let heading = memory.vehicle?.heading ?? live.current.bearingDeg
+  let closeView = false
+
+  // Cámara
+  let zoom = map.getZoom()
+  let zoomGoal = memory.manualZoom ?? zoom
+  let zoomSpeed = 0
+  let bearing = map.getBearing()
+  let bearingSpeed = 0
+  /** Va por imágenes dibujadas, no por reloj: si la tablet se atasca no da un salto. */
+  let blend: { from: CameraPose; elapsedS: number } | null = null
+  let maneuverM = Number.POSITIVE_INFINITY
+  let away = false
+
+  // Dedos
+  const pointers = new Map<number, { x: number; y: number }>()
+  let lastPointerAt = previousTime
+  let gestureStartedFollowing = false
+  let pinch: { distance: number; zoom: number } | null = null
+
   let lastTrailTime = -Infinity
   let lastTrailDistance = -1
   let lastElevationTime = -Infinity
-  let playing = false
-  let following = false
-  let transitionUntil = 0
-  let lastCameraTime = -Infinity
-  let interactionUntil = 0
-  let pointerDown = false
-  let heading = live.current.bearingDeg
-  let displayedCoordinate: Coordinate = [...live.current.coordinate]
-  let closeView = false
-  const node = marker.getElement()
-  const container = map.getContainer()
-  const interact = () => {
-    interactionUntil = performance.now() + 1200
-    following = false
+
+  const keepMoving = () => { busyUntil = performance.now() + 1_500 }
+  const reportAway = () => {
+    const next = away || (memory.manualZoom !== null && !landscape?.current)
+    onAwayChange?.(next)
   }
-  const down = () => { pointerDown = true; interact() }
-  const up = () => { if (pointerDown) { pointerDown = false; interact() } }
+  // Siguiendo al coche el zoom lo lleva este bucle: el de MapLibre soltaba el coche y giraba el mapa al volver.
+  const setNativeZoom = (enabled: boolean) => {
+    for (const handler of [map.scrollZoom, map.touchZoomRotate]) {
+      if (enabled) handler.enable()
+      else handler.disable()
+    }
+  }
+  const currentCamera = (): CameraPose => {
+    const { lng, lat } = map.getCenter()
+    return { center: [lng, lat], zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch(), top: map.getPadding().top ?? 0 }
+  }
+  const startFollowing = () => {
+    memory.follow = true
+    away = false
+    setNativeZoom(false)
+    blend = { from: currentCamera(), elapsedS: 0 }
+    keepMoving()
+    reportAway()
+  }
+  const release = () => {
+    memory.follow = false
+    blend = null
+    setNativeZoom(true)
+  }
+  const setManualZoom = (next: number) => {
+    memory.manualZoom = clampZoom(next)
+    zoomGoal = memory.manualZoom
+    keepMoving()
+    reportAway()
+  }
+
   const present = () => {
-    const zoom = map.getZoom()
+    const mapZoom = map.getZoom()
     // Histéresis para que pin/coche no parpadeen cerca del umbral.
-    closeView = closeView ? zoom >= 17.7 : zoom >= 17.8
+    closeView = closeView ? mapZoom >= 15.4 : mapZoom >= 15.5
     node.classList.toggle('is-close', closeView)
-    const scale = Math.min(2, 1 + Math.max(0, zoom - 17.8) * .3125)
-    car.style.transform = `translateY(50%) rotate(${heading - map.getBearing()}deg) scale(${scale})`
+    const relative = heading - map.getBearing()
+    const { directionDeg, frame: view, turnDeg } = carOnScreen(relative, map.getPitch())
+    car.style.transform = `translateY(50%) scale(${lane.carWidthPx(mapZoom) / CAR_BODY_PX})`
+    carSprite.style.backgroundPosition = `${-(view % CAR_COLUMNS) * CAR_FRAME_PX}px ${-Math.floor(view / CAR_COLUMNS) * CAR_FRAME_PX}px`
+    carSprite.style.transform = `rotate(${turnDeg}deg)`
+    beam.style.transform = `scaleY(${Math.cos(map.getPitch() * Math.PI / 180)}) rotate(${relative}deg)`
+    pinCar.style.transform = `rotate(${directionDeg}deg)`
   }
+
+  const moveCar = (pose: DriveTelemetry, now: number, dt: number) => {
+    const wasAlong = alongRoute
+    if (pose !== lastPose) {
+      const restarted = lastPose && !pose.isPlaying && pose.distanceM === 0 && lastPose.distanceM > 0
+      if (restarted) shownM = null
+      const onRoute = distanceBetween(pointAtDistance(points, pose.distanceM).coordinate, pose.coordinate) < 1
+      alongRoute = onRoute && Math.abs(angleBetween(routeHeading(points, pose.distanceM, 3, 4), pose.bearingDeg)) <= OTHER_DIRECTION_DEG
+      poseAt = now
+      lastPose = pose
+      keepMoving()
+    }
+    const age = (now - poseAt) / 1000
+    const poseSpeed = pose.isPlaying ? pose.speedKph / 3.6 : 0
+    const ahead = poseSpeed * Math.min(MAX_PREDICTION_S, age)
+    const speed = age < MAX_PREDICTION_S ? poseSpeed : 0
+    let base: Coordinate
+    let goalHeading: number
+    let viewHeading: number
+    if (alongRoute) {
+      const next = chaseDistance(shownM === null ? null : { distanceM: shownM, speedMps: shownSpeed }, Math.min(route.distanceM, pose.distanceM + ahead), speed, dt)
+      shownM = Math.min(route.distanceM, next.distanceM)
+      shownSpeed = next.speedMps
+      freePosition = null
+      const onPath = pointAtDistance(path, shownM)
+      base = onPath.coordinate
+      goalHeading = onPath.bearingDeg
+      // La cámara mira un poco más allá: empieza a girar antes de la curva, como la vista del conductor.
+      viewHeading = routeHeading(path, shownM, 0, Math.min(60, Math.max(12, shownSpeed * 1.5)))
+    } else {
+      shownSpeed += (speed - shownSpeed) * (1 - Math.exp(-dt / .35))
+      freePosition = chaseCoordinate(freePosition ?? shown, moveCoordinate(pose.coordinate, pose.bearingDeg, ahead), pose.bearingDeg, shownSpeed, dt)
+      shownM = pose.distanceM
+      base = freePosition
+      goalHeading = pose.bearingDeg
+      viewHeading = pose.bearingDeg
+    }
+    // La primera vez se coloca ya en su carril; después de una ruta anterior, sigue desde donde se veía.
+    const visible = wasAlong !== null || memory.vehicle !== undefined
+    if (visible && wasAlong !== alongRoute && distanceBetween(shown, base) < 150) leftover = [shown[0] - base[0], shown[1] - base[1]]
+    const remaining = Math.exp(-dt / .4)
+    leftover = [leftover[0] * remaining, leftover[1] * remaining]
+    shown = [base[0] + leftover[0], base[1] + leftover[1]]
+    heading = smoothAngle(heading, goalHeading, dt, alongRoute ? .07 : .3)
+    return viewHeading
+  }
+
+  const moveCamera = (pose: DriveTelemetry, viewHeading: number, dt: number) => {
+    if (memory.manualZoom === null && (pose.isPlaying || blend)) {
+      const next = autoZoom(pose.isPlaying ? pose.speedKph : 0, maneuverM)
+      // Los pequeños cambios de velocidad no mueven el zoom.
+      if (blend || Math.abs(next - zoomGoal) > .15) zoomGoal = next
+    }
+    if (blend) {
+      zoom = zoomGoal
+      zoomSpeed = 0
+      bearing = viewHeading
+      bearingSpeed = 0
+    } else {
+      const [zoomLeft, nextZoomSpeed] = spring(zoom - zoomGoal, zoomSpeed, memory.manualZoom === null ? ZOOM_STIFFNESS : 14, dt)
+      zoom = zoomGoal + zoomLeft
+      zoomSpeed = nextZoomSpeed
+      const [turnLeft, nextBearingSpeed] = spring(angleBetween(viewHeading, bearing), bearingSpeed, TURN_STIFFNESS, dt)
+      bearing = viewHeading + turnLeft
+      bearingSpeed = nextBearingSpeed
+    }
+    const { clientHeight, clientWidth } = map.getContainer()
+    const goal: CameraPose = {
+      center: shown, zoom, bearing,
+      pitch: landscape?.current ? 72 : pitchForZoom(zoom),
+      // En Paisaje se ve el horizonte, y MapLibre pinta el cielo como si el centro no se hubiera movido.
+      top: landscape?.current ? 0 : Math.round(clientHeight * (clientWidth < NARROW_MAP_PX ? .06 : .28)),
+    }
+    if (blend) {
+      blend.elapsedS += dt
+      keepMoving()
+    }
+    const progress = blend ? blend.elapsedS / BLEND_S : 1
+    const { center, top, ...view } = blend ? blendCamera(blend.from, goal, progress) : goal
+    if (progress >= 1) blend = null
+    map.jumpTo({ ...view, center: [...center], padding: { top, right: 0, bottom: 0, left: 0 } })
+  }
+
   const tick = (now: number) => {
     frame = requestAnimationFrame(tick)
-    const dt = Math.min(.05, Math.max(0, (now - previousTime) / 1000))
+    if (!isDue(now)) return
+    const dt = Math.min(.1, (now - previousTime) / 1000)
     previousTime = now
-    // La cámara y el marcador pueden empezar antes de que terminen de llegar
-    // los mosaicos; esperar al evento load dejaba el demo parado en redes lentas.
     if (document.hidden) return
     const pose = live.current
-    if (pose === lastPose && !pose.isPlaying) return
-    const starting = pose.isPlaying && !playing
-    const reset = lastPose && pose.distanceM < lastPose.distanceM
-    playing = pose.isPlaying
-    lastPose = pose
-    heading = reset ? pose.bearingDeg : smoothAngle(heading, pose.bearingDeg, dt, .12)
-    if (starting || reset) {
-      displayedCoordinate = [...pose.coordinate]
-    } else {
-      // El GPS suele entregar una posición por segundo. Acercarse al nuevo punto
-      // en varios fotogramas evita que el coche y la cámara den saltos.
-      const coordinateBlend = 1 - Math.exp(-dt / .28)
-      displayedCoordinate = [
-        displayedCoordinate[0] + (pose.coordinate[0] - displayedCoordinate[0]) * coordinateBlend,
-        displayedCoordinate[1] + (pose.coordinate[1] - displayedCoordinate[1]) * coordinateBlend,
-      ]
-    }
+    if (pose === lastPose && !pose.isPlaying && now > busyUntil && !pinch && lastTrailDistance >= 0) return
 
-    if (pose.isPlaying && !overview?.current && !pointerDown && now > interactionUntil) {
-      const zoom = map.getZoom()
-      const pitch = landscape?.current ? 72 : zoom < 17 ? 60 : zoom < 18 ? 65 : 69
-      if (starting || !following) {
-        following = true
-        transitionUntil = now + 650
-        const startingZoom = landscape?.current ? zoom : pose.roadClass === 'urban' ? 18.25 : pose.roadClass === 'road' ? 17.25 : 16.5
-        map.easeTo({ center: [...displayedCoordinate], bearing: heading,
-          zoom: starting ? startingZoom : zoom, pitch: starting && !landscape?.current ? 69 : pitch,
-          duration: 650, essential: true })
-      } else if (now >= transitionUntil && now - lastCameraTime >= 33 && !map.isMoving()) {
-        // Sin animaciones solapadas ni cambios bruscos de inclinación al hacer zoom.
-        map.jumpTo({ center: [...displayedCoordinate], zoom,
-          bearing: smoothAngle(map.getBearing(), heading, dt, .22),
-          pitch: map.getPitch() + (pitch - map.getPitch()) * (1 - Math.exp(-dt / .35)) })
-        lastCameraTime = now
-      }
-    }
-    marker.setLngLat([...displayedCoordinate])
+    if (pose.isPlaying && !memory.playing && !overview?.current) startFollowing()
+    memory.playing = pose.isPlaying
+    const viewHeading = moveCar(pose, now, dt)
+
+    const touching = pointers.size > 0 && now - lastPointerAt < 4_000
+    if (!memory.follow && !overview?.current && pose.isPlaying && !touching && pose.speedKph >= RETURN_SPEED_KPH && now - lastPointerAt > RETURN_AFTER_MS) startFollowing()
+    // Con un dedo puesto se espera a ver si es un toque o si quiere mover el mapa.
+    if (memory.follow && !overview?.current && (!touching || pinch)) moveCamera(pose, viewHeading, dt)
+    marker.setLngLat([...shown])
     present()
 
-    if (reportElevation && now - lastElevationTime >= 500) {
-      const elevation = map.queryTerrainElevation([...pose.coordinate])
-      if (elevation !== null && Number.isFinite(elevation)) reportElevation(elevation)
+    if (onElevation && now - lastElevationTime >= 500) {
+      const elevation = map.queryTerrainElevation([...shown])
+      if (elevation !== null && Number.isFinite(elevation)) onElevation(elevation)
       lastElevationTime = now
     }
 
     // Esta geometría requiere trabajo de los workers: no reenviarla cada fotograma.
-    if (pose.distanceM !== lastTrailDistance && (reset || !pose.isPlaying || now - lastTrailTime >= 250)) {
-      const coordinates = route.points.filter((point) => point.distanceM <= pose.distanceM).map((point) => [...point.coordinate])
-      coordinates.push([...pose.coordinate])
-      if (coordinates.length < 2) coordinates.push([...pose.coordinate])
-      const source = map.getSource('route-travelled') as GeoJSONSource | undefined
-      source?.setData({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates } })
-      updateNextManeuver(map, route, pose.distanceM)
+    const travelledM = shownM ?? 0
+    const near = map.getZoom() >= 14
+    // Hasta que cargue el mapa no hay dónde dibujar.
+    if (map.getSource('next-maneuver') && Math.abs(travelledM - lastTrailDistance) > .5 && now - lastTrailTime >= (near ? 250 : 1_000)) {
+      maneuverM = getNavigationInstruction(route, travelledM, '').distanceM
+      // De cerca basta con lo último recorrido; en viajes largos reenviarlo todo daría tirones.
+      showTravelled(map, sliceRoute(path, near ? travelledM - TRAIL_M : 0, travelledM))
+      updateNextManeuver(map, route, travelledM)
       lastTrailTime = now
-      lastTrailDistance = pose.distanceM
+      lastTrailDistance = travelledM
     }
   }
+
+  const spread = () => {
+    const [a, b] = [...pointers.values()]
+    return Math.max(1, Math.hypot(a.x - b.x, a.y - b.y))
+  }
+  const down = (event: PointerEvent) => {
+    lastPointerAt = performance.now()
+    // Un dedo nuevo como primero significa que los anteriores ya se levantaron.
+    if (event.isPrimary) pointers.clear()
+    if (pointers.size === 0) gestureStartedFollowing = memory.follow
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (pointers.size === 2 && gestureStartedFollowing) {
+      if (!memory.follow) startFollowing()
+      blend = null
+      zoom = map.getZoom()
+      zoomSpeed = 0
+      bearing = map.getBearing()
+      bearingSpeed = 0
+      pinch = { distance: spread(), zoom }
+    }
+  }
+  const move = (event: PointerEvent) => {
+    if (!pointers.has(event.pointerId)) return
+    lastPointerAt = performance.now()
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY })
+    if (!pinch || pointers.size < 2) return
+    setManualZoom(pinch.zoom + Math.log2(spread() / pinch.distance))
+    zoom = zoomGoal
+    zoomSpeed = 0
+  }
+  const up = (event: PointerEvent) => {
+    if (!pointers.delete(event.pointerId)) return
+    lastPointerAt = performance.now()
+    if (pointers.size < 2) pinch = null
+    if (pointers.size === 0) keepMoving()
+  }
+  const forgetPointers = () => { pointers.clear(); pinch = null }
+  const drag = () => {
+    if (pointers.size >= 2 || pinch) return
+    release()
+    away = true
+    reportAway()
+  }
+  const wheel = (event: WheelEvent) => {
+    if (!memory.follow || overview?.current) { lastPointerAt = performance.now(); return }
+    event.preventDefault()
+    const pixels = event.deltaY * (event.deltaMode === 1 ? 33 : 1)
+    setManualZoom(zoomGoal - pixels / (event.ctrlKey ? 100 : 300))
+  }
+  const zoomBy = (levels: number) => {
+    if (memory.follow && !overview?.current) setManualZoom(zoomGoal + levels)
+    else {
+      lastPointerAt = performance.now()
+      map.easeTo({ zoom: clampZoom(map.getZoom() + levels), duration: 250, essential: true })
+    }
+  }
+  const doubleClick = () => zoomBy(1)
+
+  setNativeZoom(!memory.follow)
   map.on('move', present)
-  container.addEventListener('wheel', interact, { passive: true })
-  container.addEventListener('pointerdown', down)
+  map.on('dragstart', drag)
+  surface.addEventListener('wheel', wheel, { passive: false })
+  surface.addEventListener('dblclick', doubleClick)
+  surface.addEventListener('pointerdown', down)
+  window.addEventListener('pointermove', move)
   window.addEventListener('pointerup', up)
   window.addEventListener('pointercancel', up)
+  window.addEventListener('blur', forgetPointers)
   present()
   frame = requestAnimationFrame(tick)
-  return () => {
-    cancelAnimationFrame(frame)
-    map.off('move', present)
-    container.removeEventListener('wheel', interact)
-    container.removeEventListener('pointerdown', down)
-    window.removeEventListener('pointerup', up)
-    window.removeEventListener('pointercancel', up)
+  return {
+    zoomBy,
+    follow: (nextZoom) => {
+      memory.manualZoom = nextZoom
+      zoomGoal = nextZoom ?? autoZoom(live.current.isPlaying ? live.current.speedKph : 0, maneuverM)
+      startFollowing()
+    },
+    release: () => { release(); away = false; memory.manualZoom = null; reportAway() },
+    stop: () => {
+      cancelAnimationFrame(frame)
+      memory.vehicle = { position: shown, heading }
+      map.off('move', present)
+      map.off('dragstart', drag)
+      surface.removeEventListener('wheel', wheel)
+      surface.removeEventListener('dblclick', doubleClick)
+      surface.removeEventListener('pointerdown', down)
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      window.removeEventListener('pointercancel', up)
+      window.removeEventListener('blur', forgetPointers)
+    },
   }
 }

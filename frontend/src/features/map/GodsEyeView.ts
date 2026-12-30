@@ -116,6 +116,7 @@ export function enterGodsEyeView(map: MapLibreMap, route: DriveRoute, current: C
     (value, point) => value.extend([...point.coordinate]),
     new maplibregl.LngLatBounds([...current], [...current]),
   )
+  map.setPadding({ top: 0, right: 0, bottom: 0, left: 0 })
   map.fitBounds(bounds, {
     padding: { top: 150, right: 140, bottom: 190, left: 140 },
     maxZoom: 10.3,
@@ -127,11 +128,10 @@ export function enterGodsEyeView(map: MapLibreMap, route: DriveRoute, current: C
   setGodsEyeLayersVisible(map, true)
 }
 
-export function leaveGodsEyeView(map: MapLibreMap, current: Coordinate, bearing: number) {
+export function leaveGodsEyeView(map: MapLibreMap) {
   map.setProjection({ type: 'mercator' })
   map.setSky({ 'sky-color': '#80b7d9', 'horizon-color': '#d9e8ed', 'fog-color': '#d9e8ed', 'horizon-fog-blend': .15 })
   setGodsEyeLayersVisible(map, false)
-  map.easeTo({ center: [...current], zoom: 17.25, pitch: 69, bearing, duration: 1100, essential: true })
 }
 
 export async function loadAircraftNear(

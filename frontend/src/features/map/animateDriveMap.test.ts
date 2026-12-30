@@ -1,68 +1,294 @@
-import { afterEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { animateDriveMap, smoothAngle } from './animateDriveMap'
-import { createFallbackRoute } from './route'
-import type { DriveTelemetry } from './types'
+import { animateDriveMap, type CameraMemory } from './animateDriveMap'
+import { buildDriveRoute, distanceBetween } from './route'
+import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
+import { pointAtDistance } from './useDemoDrive'
+import { LANE_OFFSET_M } from './scale'
+import { angleBetween, moveCoordinate } from './vehicleMotion'
 
+const FRAME_MS = 34
+const START: Coordinate = [-5.35, 36.17]
+const CORNER = moveCoordinate(START, 0, 600)
+/** 600 m al norte, esquina y 600 m al este. */
+const route = buildDriveRoute([START, CORNER, moveCoordinate(CORNER, 90, 600)], 'osrm')
+
+let now = 0
+let frames: Map<number, FrameRequestCallback>
+
+beforeEach(() => {
+  now = 0
+  frames = new Map()
+  let id = 0
+  vi.spyOn(performance, 'now').mockImplementation(() => now)
+  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => { frames.set(++id, callback); return id })
+  vi.spyOn(window, 'cancelAnimationFrame').mockImplementation((frame) => { frames.delete(frame) })
+})
 afterEach(() => vi.restoreAllMocks())
 
-test('coche por fotograma, ruta limitada, pausa, reinicio y limpieza', () => {
-  const route = createFallbackRoute()
-  const live = { current: { ...route.points[0], speedKph: 0, progress: 0, elapsedS: 0, isPlaying: false, routeSource: route.source } as DriveTelemetry }
-  let callback: FrameRequestCallback = () => undefined
-  vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => { callback = cb; return 1 })
-  const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => undefined)
-  vi.spyOn(performance, 'now').mockReturnValue(0)
-  const events = new Map<string, () => void>()
-  const setData = vi.fn()
-  const container = document.createElement('div')
-  const node = document.createElement('div')
-  const car = document.createElement('img')
-  let zoom = 18.25
-  const map = { on: (name: string, fn: () => void) => events.set(name, fn), off: vi.fn(),
-    getContainer: () => container, getZoom: () => zoom, getBearing: () => 0,
-    getPitch: () => 69, getSource: (id: string) => id === 'route-travelled' ? ({ setData }) : undefined, isMoving: () => false, easeTo: vi.fn(), jumpTo: vi.fn() }
-  const marker = { getElement: () => node, setLngLat: vi.fn() }
-  const stop = animateDriveMap(map as unknown as MapLibreMap, marker, car, route, live)
-  for (let frame = 1; frame <= 120; frame++) {
-    live.current = { ...live.current, isPlaying: true, distanceM: frame * .2, coordinate: route.points[1].coordinate }
-    callback(frame * 1000 / 60)
+function run(ms: number, eachFrame?: () => void) {
+  for (const end = now + ms; now < end;) {
+    now += FRAME_MS
+    const pending = [...frames.values()]
+    frames.clear()
+    pending.forEach((callback) => callback(now))
+    eachFrame?.()
   }
-  expect(marker.setLngLat).toHaveBeenCalledTimes(120)
-  expect(map.jumpTo.mock.calls.length).toBeGreaterThan(35)
-  expect(setData.mock.calls.length).toBeLessThanOrEqual(8)
-  live.current = { ...live.current, isPlaying: false }
-  callback(2017)
-  const pausedCalls = marker.setLngLat.mock.calls.length
-  callback(2034)
-  expect(marker.setLngLat).toHaveBeenCalledTimes(pausedCalls)
-  live.current = { ...live.current, distanceM: 0, coordinate: route.points[0].coordinate }
-  callback(2051)
-  expect(marker.setLngLat).toHaveBeenLastCalledWith([...route.points[0].coordinate])
-  expect(setData.mock.lastCall![0].geometry.coordinates).toHaveLength(2)
-  zoom = 16
-  events.get('move')!()
-  expect(node.classList.contains('is-close')).toBe(false)
-  zoom = 21
-  events.get('move')!()
-  expect(node.classList.contains('is-close')).toBe(true)
-  container.dispatchEvent(new Event('pointerdown'))
-  live.current = { ...live.current, isPlaying: true }
-  const cameraCalls = map.jumpTo.mock.calls.length
-  callback(4000)
-  expect(map.jumpTo).toHaveBeenCalledTimes(cameraCalls)
-  window.dispatchEvent(new Event('pointerup'))
-  callback(5500)
-  expect(map.easeTo.mock.lastCall![0].zoom).toBe(21)
-  stop()
-  expect(cancel).toHaveBeenCalled()
+}
+
+function setup() {
+  const view = { center: START as Coordinate, zoom: 12, bearing: 0, pitch: 35, padding: { top: 0 } }
+  const events = new Map<string, () => void>()
+  const surface = document.createElement('div')
+  const container = document.createElement('div')
+  Object.defineProperties(container, { clientHeight: { value: 600 }, clientWidth: { value: 620 } })
+  const setData = vi.fn()
+  const nativeZoom = { enable: vi.fn(), disable: vi.fn() }
+  const map = {
+    on: (name: string, listener: () => void) => events.set(name, listener), off: vi.fn(),
+    getCanvasContainer: () => surface, getContainer: () => container,
+    getCenter: () => ({ lng: view.center[0], lat: view.center[1] }), getZoom: () => view.zoom, getBearing: () => view.bearing, getPitch: () => view.pitch, getPadding: () => view.padding,
+    getSource: () => ({ setData }), scrollZoom: nativeZoom, touchZoomRotate: nativeZoom,
+    jumpTo: vi.fn((next: Partial<typeof view>) => { Object.assign(view, next) }), easeTo: vi.fn(),
+  }
+  const node = document.createElement('div')
+  const marker = { getElement: () => node, setLngLat: vi.fn<(coordinate: Coordinate) => void>() }
+  const memory: CameraMemory = { follow: false, manualZoom: null, playing: false }
+  const live = { current: pose(route, 100, { isPlaying: false, speedKph: 0 }) }
+  const onAwayChange = vi.fn()
+  const car = document.createElement('div')
+  const carSprite = document.createElement('div')
+  const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carSprite, beam: document.createElement('div'), pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange })
+  const carAt = () => marker.setLngLat.mock.lastCall![0]
+  const pointer = (type: string, pointerId: number, clientX: number, isPrimary = pointerId === 1) => {
+    surface.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerId, isPrimary, clientX, clientY: 0 }))
+  }
+  document.body.append(surface)
+  return { map, view, live, memory, marker, node, car, carSprite, surface, setData, events, onAwayChange, start, carAt, pointer }
+}
+
+function pose(on: DriveRoute, distanceM: number, extra: Partial<DriveTelemetry> = {}): DriveTelemetry {
+  return { ...pointAtDistance(on.points, distanceM), speedKph: 50, progress: 0, elapsedS: 0, isPlaying: true, routeSource: on.source, ...extra } as DriveTelemetry
+}
+
+/** Coche con un dato de GPS por segundo. */
+function drive({ live }: ReturnType<typeof setup>, seconds: number, fromM: number, noise: (second: number) => number = () => 0, eachFrame?: () => void) {
+  for (let second = 0; second < seconds; second += 1) {
+    live.current = pose(route, fromM + second * 50 / 3.6 + noise(second))
+    run(1000, eachFrame)
+  }
+}
+
+test('la rueda, los botones y dos dedos cambian el zoom sin girar el mapa ni soltar el coche', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 100)
+  const { bearing } = scene.view
+  const check = () => {
+    expect(distanceBetween(scene.view.center, scene.carAt())).toBeLessThan(.01)
+    expect(Math.abs(angleBetween(bearing, scene.view.bearing))).toBeLessThan(.5)
+    expect(scene.view.padding.top).toBe(168)
+  }
+  const automatic = scene.view.zoom
+  camera.zoomBy(-2)
+  drive(scene, 1, 156, undefined, check)
+  expect(scene.view.zoom).toBeCloseTo(automatic - 2, 1)
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(true)
+
+  scene.surface.dispatchEvent(new WheelEvent('wheel', { deltaY: -300, cancelable: true }))
+  drive(scene, 1, 170, undefined, check)
+  expect(scene.view.zoom).toBeCloseTo(automatic - 1, 1)
+
+  scene.pointer('pointerdown', 1, 100)
+  scene.pointer('pointerdown', 2, 200)
+  scene.pointer('pointermove', 2, 300)
+  drive(scene, 1, 184, undefined, check)
+  scene.pointer('pointerup', 1, 100)
+  scene.pointer('pointerup', 2, 300)
+  // El doble de separación entre los dedos es un nivel de zoom.
+  expect(scene.view.zoom).toBeCloseTo(automatic, 1)
+
+  camera.follow(null)
+  drive(scene, 2, 198)
+  expect(scene.memory.manualZoom).toBeNull()
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(false)
+  camera.stop()
 })
 
-test('giro corto al cruzar el norte y suavizado independiente de los fps', () => {
-  expect(smoothAngle(359, 1, 1 / 60, .2)).toBeGreaterThan(359)
-  let at60 = 0
-  let at30 = 0
-  for (let i = 0; i < 60; i++) at60 = smoothAngle(at60, 90, 1 / 60, .2)
-  for (let i = 0; i < 30; i++) at30 = smoothAngle(at30, 90, 1 / 30, .2)
-  expect(at60).toBeCloseTo(at30, 8)
+test('al mover el mapa con el dedo suelta el coche y vuelve solo si se está circulando', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 3, 100)
+  scene.pointer('pointerdown', 1, 100)
+  scene.events.get('dragstart')!()
+  scene.pointer('pointerup', 1, 160)
+  const jumps = scene.map.jumpTo.mock.calls.length
+  const before = scene.carAt()
+  drive(scene, 8, 142)
+  expect(scene.map.jumpTo).toHaveBeenCalledTimes(jumps)
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(true)
+  expect(distanceBetween(before, scene.carAt())).toBeGreaterThan(80)
+  drive(scene, 4, 253)
+  expect(distanceBetween(scene.view.center, scene.carAt())).toBeLessThan(.01)
+  expect(scene.onAwayChange).toHaveBeenLastCalledWith(false)
+  camera.stop()
+})
+
+test('con un dato de GPS por segundo y ruido, el coche avanza seguido y nunca marcha atrás', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 3, 60)
+  let previous = scene.carAt()
+  const steps: number[] = []
+  drive(scene, 20, 102, (second) => second % 2 ? 4 : -4, () => {
+    const current = scene.carAt()
+    expect(current[1]).toBeGreaterThanOrEqual(previous[1])
+    steps.push(distanceBetween(previous, current) / FRAME_MS * 3600)
+    previous = current
+  })
+  // Va a 50 km/h: el ruido no puede hacer que parezca que frena y acelera.
+  expect(Math.min(...steps)).toBeGreaterThan(35)
+  expect(Math.max(...steps)).toBeLessThan(65)
+  camera.stop()
+})
+
+test('en una esquina el coche y la cámara giran poco a poco hasta la calle nueva', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 500)
+  expect(Math.abs(scene.view.bearing)).toBeLessThan(1)
+  let previous = scene.view.bearing
+  drive(scene, 7, 556, undefined, () => {
+    expect(Math.abs(angleBetween(previous, scene.view.bearing))).toBeLessThan(8)
+    previous = scene.view.bearing
+  })
+  expect(scene.view.bearing).toBeCloseTo(90, 0)
+  camera.stop()
+})
+
+test('el coche va por el carril derecho en los dos sentidos', () => {
+  const back = buildDriveRoute([...route.points].reverse().map(({ coordinate }) => coordinate), 'osrm')
+  for (const [way, fromM] of [[route, 100], [back, 700]] as const) {
+    const scene = setup()
+    const camera = scene.start(way)
+    for (let second = 0; second < 5; second += 1) {
+      scene.live.current = pose(way, fromM + second * 50 / 3.6)
+      run(1000)
+    }
+    // Calle norte-sur: hacia el norte, la derecha es el este; hacia el sur, el oeste.
+    const [longitude, latitude] = scene.carAt()
+    const toTheEast = (longitude - START[0]) * 111_320 * Math.cos(latitude * Math.PI / 180)
+    expect(LANE_OFFSET_M).toBeGreaterThan(1)
+    expect(toTheEast * (way === route ? 1 : -1)).toBeCloseTo(LANE_OFFSET_M, 1)
+    camera.stop()
+  }
+})
+
+test('dobla la esquina trazando la curva: ni pivota en el sitio ni da saltos', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 4, 500)
+  let previous = scene.carAt()
+  let direction = 0
+  let passed = Number.POSITIVE_INFINITY
+  drive(scene, 7, 556, undefined, () => {
+    const current = scene.carAt()
+    const step = distanceBetween(previous, current)
+    // A 50 km/h son .47 m por imagen: en la esquina no puede parecer que se para.
+    expect(step).toBeGreaterThan(.33)
+    expect(step).toBeLessThan(.56)
+    const next = Math.atan2((current[0] - previous[0]) * Math.cos(current[1] * Math.PI / 180), current[1] - previous[1]) * 180 / Math.PI
+    // Antes pasaba de 0° a 90° de una imagen a la siguiente.
+    expect(Math.abs(angleBetween(direction, next))).toBeLessThan(16)
+    direction = next
+    previous = current
+    passed = Math.min(passed, distanceBetween(current, CORNER))
+  })
+  expect(direction).toBeCloseTo(90, 0)
+  // Redondea la esquina, pero no la recorta por encima de la acera.
+  expect(passed).toBeLessThan(8)
+  camera.stop()
+})
+
+test('al arrancar y al frenar cambia de velocidad poco a poco', () => {
+  const scene = setup()
+  const camera = scene.start()
+  run(500)
+  let previous = scene.carAt()
+  let speed = 0
+  let fastest = 0
+  const watch = () => {
+    const current = scene.carAt()
+    const next = distanceBetween(previous, current) / FRAME_MS * 3600
+    expect(Math.abs(next - speed)).toBeLessThan(4)
+    // Aunque el GPS se retrase al frenar, no da marcha atrás.
+    expect(current[1]).toBeGreaterThanOrEqual(previous[1])
+    speed = next
+    fastest = Math.max(fastest, speed)
+    previous = current
+  }
+  // Un semáforo: parado, 30, 50, 50 y otra vez parado.
+  let distanceM = 100
+  for (const speedKph of [0, 0, 30, 50, 50, 50, 20, 0, 0, 0]) {
+    distanceM += speedKph / 3.6
+    scene.live.current = pose(route, distanceM, { speedKph })
+    run(1000, watch)
+  }
+  expect(fastest).toBeGreaterThan(35)
+  expect(speed).toBeLessThan(1)
+  camera.stop()
+})
+
+test('al recalcular la ruta la vista sigue donde estaba', () => {
+  const scene = setup()
+  let camera = scene.start()
+  drive(scene, 5, 100)
+  camera.zoomBy(-1)
+  drive(scene, 1, 169)
+  const before = { ...scene.view }
+  camera.stop()
+  const here = moveCoordinate(START, 0, 185)
+  const next = buildDriveRoute([here, moveCoordinate(here, 0, 400)], 'osrm')
+  scene.live.current = pose(next, 0)
+  camera = scene.start(next)
+  run(FRAME_MS)
+  expect(distanceBetween(before.center, scene.view.center)).toBeLessThan(3)
+  run(900, () => {
+    // También conserva el zoom elegido a mano.
+    expect(scene.view.zoom).toBeCloseTo(before.zoom, 1)
+    expect(Math.abs(angleBetween(before.bearing, scene.view.bearing))).toBeLessThan(2)
+  })
+  camera.stop()
+})
+
+test('fuera de la ruta el coche va por donde dice el GPS, no por la línea azul', () => {
+  const scene = setup()
+  const camera = scene.start()
+  drive(scene, 3, 100)
+  const away = moveCoordinate(pointAtDistance(route.points, 140).coordinate, 90, 120)
+  scene.live.current = pose(route, 140, { coordinate: away, bearingDeg: 90, speedKph: 0 })
+  run(6000)
+  expect(distanceBetween(scene.carAt(), away)).toBeLessThan(2)
+  expect(scene.view.bearing).toBeCloseTo(90, 0)
+  camera.stop()
+})
+
+test('el coche cambia a su vista de cerca, no reenvía la ruta sin parar y descansa en pausa', () => {
+  const scene = setup()
+  const camera = scene.start()
+  run(100)
+  expect(scene.node.classList.contains('is-close')).toBe(false)
+  drive(scene, 4, 100)
+  expect(scene.node.classList.contains('is-close')).toBe(true)
+  expect(scene.car.style.transform).toContain('scale(')
+  expect(scene.carSprite.style.backgroundPosition).toMatch(/px/)
+  // Lo recorrido y la flecha del giro: como mucho cuatro veces por segundo cada uno.
+  expect(scene.setData.mock.calls.length).toBeLessThanOrEqual(2 * 4 * 5)
+  scene.live.current = { ...scene.live.current, isPlaying: false, speedKph: 0 }
+  run(4000)
+  const idle = scene.marker.setLngLat.mock.calls.length
+  run(2000)
+  expect(scene.marker.setLngLat).toHaveBeenCalledTimes(idle)
+  camera.stop()
+  expect(frames.size).toBe(0)
 })

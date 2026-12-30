@@ -73,14 +73,19 @@ export function applyMapWeather(map: MapLibreMap, host: HTMLElement, weather: Ma
 }
 
 export function installAdaptiveQuality(map: MapLibreMap): () => void {
+  let lastZoom = Number.NaN
   const update = () => {
     const zoom = map.getZoom()
+    // Siguiendo al coche el zoom cambia en cada imagen: basta con mirarlo cada décima.
+    if (Math.abs(zoom - lastZoom) < .1) return
+    lastZoom = zoom
     if (map.getLayer('osm-trees')) map.setLayoutProperty('osm-trees', 'visibility', zoom >= 17 ? 'visible' : 'none')
     if (map.getLayer('osm-lamps')) map.setLayoutProperty('osm-lamps', 'visibility', zoom >= 16.5 ? 'visible' : 'none')
     if (map.getLayer('osm-signs')) map.setLayoutProperty('osm-signs', 'visibility', zoom >= 15.5 ? 'visible' : 'none')
     if (map.getLayer('osm-peaks')) map.setLayoutProperty('osm-peaks', 'visibility', zoom < 17.8 ? 'visible' : 'none')
     if (map.getLayer('building-3d')) {
-      map.setPaintProperty('building-3d', 'fill-extrusion-opacity', zoom >= 18 ? .94 : zoom >= 16.5 ? .88 : .76)
+      // Translúcidos: con la vista inclinada tapaban las calles y la ruta.
+      map.setPaintProperty('building-3d', 'fill-extrusion-opacity', zoom >= 16.5 ? .5 : .62)
     }
     // Las alturas permanecen a escala real a cualquier nivel de zoom.
   }

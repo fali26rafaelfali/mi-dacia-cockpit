@@ -1,0 +1,139 @@
+import type { ExpressionSpecification, FilterSpecification, GeoJSONSource, Map as MapLibreMap } from 'maplibre-gl'
+import { drivePath } from './drivePath'
+import { installManeuverPreview, scaleManeuverPreview } from './Maneuvers3D'
+import { laneMeasures, laneWidth, realWidth, scaleStreets } from './scale'
+import type { Coordinate, DriveRoute } from './types'
+import { pointAtDistance } from './useDemoDrive'
+
+const ARROW_EVERY_M = 25
+
+const nothing = { type: 'FeatureCollection' as const, features: [] }
+const line = (coordinates: readonly Coordinate[]) => ({ type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: coordinates.map((point) => [...point]) } })
+
+function addImage(map: MapLibreMap, name: string, width: number, height: number, pixelRatio: number, draw: (context: CanvasRenderingContext2D) => void) {
+  if (map.hasImage(name)) return
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  const context = canvas.getContext('2d')
+  if (!context) return
+  draw(context)
+  map.addImage(name, context.getImageData(0, 0, width, height), { pixelRatio })
+}
+
+function addImages(map: MapLibreMap) {
+  // Grandes de origen: al acercar mucho el mapa no se ven borrosas.
+  addImage(map, 'route-direction-arrow', 72, 72, 6, (context) => {
+    context.strokeStyle = '#fff'
+    context.lineWidth = 13
+    context.lineCap = 'round'
+    context.lineJoin = 'round'
+    context.beginPath()
+    context.moveTo(14, 48)
+    context.lineTo(36, 24)
+    context.lineTo(58, 48)
+    context.stroke()
+  })
+  addImage(map, 'route-destination-pin', 120, 156, 3, (context) => {
+    context.fillStyle = '#e23b3b'
+    context.strokeStyle = '#fff'
+    context.lineWidth = 8
+    context.beginPath()
+    context.moveTo(60, 150)
+    context.bezierCurveTo(48, 118, 12, 96, 12, 58)
+    context.arc(60, 58, 48, Math.PI, 0)
+    context.bezierCurveTo(108, 96, 72, 118, 60, 150)
+    context.closePath()
+    context.fill()
+    context.stroke()
+    context.fillStyle = '#fff'
+    context.beginPath()
+    context.arc(60, 58, 18, 0, Math.PI * 2)
+    context.fill()
+  })
+}
+
+/** Flechas fijas en el suelo. De lejos solo se ven algunas; si no, la ruta parece un alambre de espino. */
+export function routeArrows(route: DriveRoute) {
+  const features = []
+  const path = drivePath(route)
+  for (let index = 1; index * ARROW_EVERY_M < route.distanceM - 10; index += 1) {
+    const { coordinate, bearingDeg } = pointAtDistance(path, index * ARROW_EVERY_M)
+    features.push({
+      type: 'Feature' as const,
+      properties: { bearing: bearingDeg, minZoom: index % 8 === 0 ? 15 : index % 4 === 0 ? 16.5 : index % 2 === 0 ? 17.5 : 19 },
+      geometry: { type: 'Point' as const, coordinates: [...coordinate] },
+    })
+  }
+  return { type: 'FeatureCollection' as const, features }
+}
+
+export function installRouteLayers(map: MapLibreMap): void {
+  addImages(map)
+  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-destination']) map.addSource(source, { type: 'geojson', data: nothing })
+  const layers = map.getStyle().layers
+  // Debajo de los edificios (se ve a través de ellos) y de los nombres de las calles.
+  const buildings = layers.find(({ id }) => id === 'building-3d')?.id ?? layers.find(({ type }) => type === 'symbol')?.id
+  const names = layers.find(({ id }) => id.startsWith('highway-name'))?.id
+  const layout = { 'line-cap': 'round' as const, 'line-join': 'round' as const }
+  // La raya del centro: sin ella no se ve que el coche va por su lado. En las de un sentido no hay.
+  const roads = layers.find((layer) => 'source-layer' in layer && layer['source-layer'] === 'transportation')
+  if (roads && 'source' in roads) {
+    map.addLayer({
+      id: 'lane-centre', type: 'line', source: roads.source, 'source-layer': 'transportation', minzoom: 17,
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['match', ['get', 'class'], ['trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], ['!=', ['get', 'oneway'], 1], ['!=', ['get', 'ramp'], 1], ['!=', ['get', 'brunnel'], 'tunnel']],
+      paint: { 'line-color': ['match', ['get', 'class'], 'minor', '#c2bbaf', '#ffffff'], 'line-dasharray': [11, 15] },
+    }, buildings)
+  }
+  map.addLayer({ id: 'demo-route-casing', type: 'line', source: 'demo-route', layout, paint: { 'line-color': '#0a3a73' } }, buildings)
+  map.addLayer({ id: 'demo-route-line', type: 'line', source: 'demo-route', layout, paint: { 'line-color': '#1f86f5' } }, buildings)
+  map.addLayer({ id: 'route-travelled-line', type: 'line', source: 'route-travelled', layout, paint: { 'line-color': '#8d9fb0' } }, buildings)
+  map.addLayer({
+    id: 'demo-route-arrows', type: 'symbol', source: 'route-arrows', minzoom: 15,
+    filter: ['>=', ['zoom'], ['get', 'minZoom']] as unknown as FilterSpecification,
+    layout: { 'icon-image': 'route-direction-arrow', 'icon-rotate': ['get', 'bearing'], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map' },
+  }, names)
+  installManeuverPreview(map, buildings, names)
+  map.addLayer({
+    id: 'route-destination', type: 'symbol', source: 'route-destination',
+    layout: { 'icon-image': 'route-destination-pin', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+  })
+  // Nombres de calle algo más grandes de cerca, que es cuando se leen conduciendo.
+  for (const { id } of layers) {
+    if (id.startsWith('highway-name')) map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 14, 13, 17, 14.5, 19, 18])
+  }
+  // Los comercios estorban al conducir: solo salen si se acerca mucho el mapa.
+  if (map.getLayer('poi_r20')) map.setLayerZoomRange('poi_r20', 19.3, 24)
+  if (map.getLayer('poi_r7')) map.setLayerZoomRange('poi_r7', 18.7, 24)
+  // Aceras y bordillos más marcados: las calles blancas se perdían sobre el suelo claro.
+  for (const id of ['road_minor_casing', 'road_service_track_casing', 'bridge_street_casing', 'bridge_service_track_casing']) {
+    if (map.getLayer(id)) map.setPaintProperty(id, 'line-color', '#aaa49c')
+  }
+  if (map.getLayer('highway-shield-non-us')) map.setLayoutProperty('highway-shield-non-us', 'symbol-spacing', 650)
+}
+
+/** Cambia la ruta sin volver a cargar el mapa: al recalcular conduciendo no se queda en blanco. */
+export function showRoute(map: MapLibreMap, route: DriveRoute): void {
+  const latitude = route.points[0].coordinate[1]
+  const end = route.points[route.points.length - 1].coordinate
+  const set = (id: string, data: Parameters<GeoJSONSource['setData']>[0]) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
+  set('demo-route', line(drivePath(route).map(({ coordinate }) => coordinate)))
+  set('route-travelled', nothing)
+  set('route-arrows', routeArrows(route))
+  set('route-destination', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...end] } })
+  scaleStreets(map, latitude)
+  if (map.getLayer('lane-centre')) map.setPaintProperty('lane-centre', 'line-width', realWidth(.17, latitude, () => .9))
+  map.setPaintProperty('demo-route-casing', 'line-width', laneWidth(latitude, 1.16, 4))
+  map.setPaintProperty('demo-route-line', 'line-width', laneWidth(latitude))
+  map.setPaintProperty('route-travelled-line', 'line-width', laneWidth(latitude))
+  // La flecha mide 12 px; ocupa la mitad del carril.
+  const { widthPx } = laneMeasures(latitude)
+  const arrowSize = [15, 16, 17, 18, 19, 20, 21].flatMap((zoom) => [zoom, widthPx(zoom) * .5 / 12])
+  map.setLayoutProperty('demo-route-arrows', 'icon-size', ['interpolate', ['exponential', 2], ['zoom'], ...arrowSize] as unknown as ExpressionSpecification)
+  scaleManeuverPreview(map, latitude)
+}
+
+export function showTravelled(map: MapLibreMap, coordinates: readonly Coordinate[]): void {
+  const source = map.getSource('route-travelled') as GeoJSONSource | undefined
+  source?.setData(line(coordinates))
+}

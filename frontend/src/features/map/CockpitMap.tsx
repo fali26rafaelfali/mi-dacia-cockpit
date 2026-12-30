@@ -3,50 +3,17 @@ import * as maplibregl from 'maplibre-gl'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
-import type { DriveRoute, DriveTelemetry } from './types'
-import { animateDriveMap, createVehicleMarker } from './animateDriveMap'
+import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
+import { CAR_COLUMNS, CAR_FRAMES } from './followCamera'
+import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCamera } from './animateDriveMap'
 import { Icon, type IconName } from '../../components/Icon'
-import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
+import { installOsmFurniture, loadRealOsmFurniture, routeBounds } from './OsmFurniture'
 import { applyMapWeather, installAdaptiveQuality, loadRealWeather } from './MapEnvironment'
-import { installManeuverPreview } from './Maneuvers3D'
+import { distanceBetween } from './route'
+import { installRouteLayers, showRoute } from './routeLayers'
 import { enterGodsEyeView, installGodsEyeLayers, leaveGodsEyeView, loadAircraftNear } from './GodsEyeView'
 
 maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}assets/maplibre-gl-worker.mjs`)
-
-function addRouteArrow(map: MapLibreMap) {
-  const canvas = document.createElement('canvas')
-  canvas.width = 24
-  canvas.height = 40
-  const context = canvas.getContext('2d')
-  if (!context) return
-  context.fillStyle = 'rgba(255,255,255,.92)'
-  context.beginPath()
-  context.moveTo(12, 2)
-  context.lineTo(22, 15)
-  context.lineTo(16, 15)
-  context.lineTo(16, 36)
-  context.lineTo(8, 36)
-  context.lineTo(8, 15)
-  context.lineTo(2, 15)
-  context.closePath()
-  context.fill()
-  map.addImage('route-direction-arrow', context.getImageData(0, 0, 24, 40), { pixelRatio: 2 })
-}
-
-function createFixedRouteArrows(route: DriveRoute) {
-  let nextArrowM = 60
-  const features = []
-  for (const point of route.points) {
-    if (point.distanceM < nextArrowM) continue
-    features.push({
-      type: 'Feature' as const,
-      properties: { bearing: point.bearingDeg },
-      geometry: { type: 'Point' as const, coordinates: [...point.coordinate] },
-    })
-    nextArrowM = point.distanceM + 140
-  }
-  return { type: 'FeatureCollection' as const, features }
-}
 
 function MapTool({ label, icon, pressed, disabled, onClick }: { label: string; icon: IconName; pressed: boolean; disabled?: boolean; onClick: () => void }) {
   return <button type="button" aria-pressed={pressed} disabled={disabled} onClick={onClick}><Icon name={icon} size={20} /><span>{label}</span></button>
@@ -54,11 +21,29 @@ function MapTool({ label, icon, pressed, disabled, onClick }: { label: string; i
 
 /** Tiempo que se leen los créditos del mapa antes de plegarse en su botón. */
 const ATTRIBUTION_VISIBLE_MS = 6_000
+const LANDSCAPE_ZOOM = 14.5
+/** El tiempo no cambia por recalcular la ruta: solo se vuelve a pedir si se ha ido lejos. */
+const WEATHER_AREA_M = 15_000
+
+/** Ruta entera a la vista, antes de salir. */
+function showOverview(map: MapLibreMap, route: DriveRoute) {
+  const bounds = new maplibregl.LngLatBounds()
+  route.points.forEach((point) => bounds.extend([...point.coordinate]))
+  map.setPadding({ top: 0, right: 0, bottom: 0, left: 0 })
+  map.fitBounds(bounds, { padding: { top: 110, right: 90, bottom: 150, left: 50 }, maxZoom: 15.8, pitch: 35, bearing: 0, duration: 0 })
+}
 
 export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { route: DriveRoute; telemetry: DriveTelemetry; liveTelemetry: { current: DriveTelemetry }; municipality?: string | null }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
+  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carSprite: HTMLElement; beam: HTMLElement; pinCar: HTMLElement } | null>(null)
+  const cameraRef = useRef<DriveCamera | null>(null)
+  const memoryRef = useRef<CameraMemory>({ follow: false, manualZoom: null, playing: false })
+  const weatherAtRef = useRef<Coordinate | null>(null)
+  const furnitureAreaRef = useRef<ReturnType<typeof routeBounds> | null>(null)
+  const [ready, setReady] = useState(false)
+  const [away, setAway] = useState(false)
   const [weather, setWeather] = useState('Tiempo real…')
   const [altitude, setAltitude] = useState<number | null>(null)
   const [landscape, setLandscape] = useState(false)
@@ -74,7 +59,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     const next = !landscapeRef.current
     landscapeRef.current = next
     setLandscape(next)
-    mapRef.current?.easeTo({ center: [...liveTelemetry.current.coordinate], zoom: next ? 14.5 : 18.25, pitch: next ? 72 : 69, duration: 800 })
+    cameraRef.current?.follow(next ? LANDSCAPE_ZOOM : null)
   }
   const [satellite, setSatellite] = useState(false)
   const satelliteRef = useRef(false)
@@ -87,8 +72,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     if (map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', next ? 'visible' : 'none')
     // Con satélite ya se ve el relieve real, así que apagamos el sombreado sintético.
     if (map.getLayer('terrain-slopes')) map.setLayoutProperty('terrain-slopes', 'visibility', next ? 'none' : 'visible')
-    // Edificios algo translúcidos sobre el satélite para no tapar la calle real.
-    if (map.getLayer('building-3d')) map.setPaintProperty('building-3d', 'fill-extrusion-opacity', next ? 0.82 : 0.94)
   }
   const refreshGlobalContacts = async () => {
     const map = mapRef.current
@@ -117,6 +100,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     if (next) {
       previousSatelliteRef.current = satelliteRef.current
       if (map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', 'visible')
+      cameraRef.current?.release()
       enterGodsEyeView(map, route, liveTelemetry.current.coordinate)
       void refreshGlobalContacts()
       globalRefreshRef.current = window.setInterval(() => void refreshGlobalContacts(), 20_000)
@@ -127,7 +111,8 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
       if (map.getLayer('satellite-imagery')) {
         map.setLayoutProperty('satellite-imagery', 'visibility', previousSatelliteRef.current ? 'visible' : 'none')
       }
-      leaveGodsEyeView(map, liveTelemetry.current.coordinate, liveTelemetry.current.bearingDeg)
+      leaveGodsEyeView(map)
+      cameraRef.current?.follow(null)
       setGlobalStatus('Pulsa para ver el entorno desde el aire')
     }
   }
@@ -149,7 +134,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
 
   useEffect(() => {
     if (!hostRef.current || mapRef.current) return
-    const furnitureController = new AbortController()
     let stopAdaptiveQuality: () => void = () => undefined
     const markerNode = document.createElement('div')
     markerNode.className = 'cockpit-vehicle-pin'
@@ -161,10 +145,15 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
     markerBubble.appendChild(markerCar)
     const markerTip = document.createElement('span')
     markerTip.className = 'cockpit-vehicle-pin__tip'
-    const closeCar = document.createElement('img')
+    const closeCar = document.createElement('div')
     closeCar.className = 'cockpit-vehicle-pin__close-car'
-    closeCar.src = `${import.meta.env.BASE_URL}dacia-stepway-rear-map.webp`
-    closeCar.alt = ''
+    const beam = document.createElement('div')
+    beam.className = 'cockpit-vehicle-pin__beam'
+    const carSprite = document.createElement('div')
+    carSprite.className = 'cockpit-vehicle-pin__sprite'
+    carSprite.style.backgroundImage = `url(${import.meta.env.BASE_URL}dacia-stepway-3d.webp)`
+    carSprite.style.backgroundSize = `${CAR_COLUMNS * 100}% ${CAR_FRAMES / CAR_COLUMNS * 100}%`
+    closeCar.append(beam, carSprite)
     markerNode.append(markerBubble, markerTip, closeCar)
     const map = new maplibregl.Map({
       container: hostRef.current,
@@ -178,18 +167,24 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
       maxZoom: 21,
       maxPitch: 75,
       attributionControl: false,
-      locale: { 'NavigationControl.ZoomIn': 'Acercar', 'NavigationControl.ZoomOut': 'Alejar', 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Map.Title': 'Mapa' },
+      // Con dos dedos solo se acerca o se aleja: el mapa se giraba y se inclinaba sin querer.
+      dragRotate: false,
+      touchPitch: false,
+      doubleClickZoom: false,
+      bearingSnap: 0,
+      locale: { 'AttributionControl.ToggleAttribution': 'Créditos del mapa', 'Map.Title': 'Mapa' },
     })
     map.setMissingStyleImageResolver((imageId) => {
       if (!map.hasImage(imageId)) {
         map.addImage(imageId, { width: 1, height: 1, data: new Uint8Array([0, 0, 0, 0]) })
       }
     })
+    map.touchZoomRotate.disableRotation()
+    map.keyboard.disableRotation()
     mapRef.current = map
-    const marker = createVehicleMarker(map, markerNode, liveTelemetry.current.coordinate)
-    const stopAnimation = animateDriveMap(map, marker, closeCar, route, liveTelemetry, (meters) => setAltitude(Math.round(meters)), landscapeRef, globalViewRef)
+    const marker = createVehicleMarker(map, markerNode, DEMO_MAP_INITIAL_VIEW.center)
+    vehicleRef.current = { marker, car: closeCar, carSprite, beam, pinCar: markerCar }
     map.addControl(new maplibregl.AttributionControl({ compact: true }), 'bottom-right')
-    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right')
     const foldAttribution = window.setTimeout(() => {
       const credits = map.getContainer().querySelector('.maplibregl-ctrl-attrib')
       credits?.classList.remove('maplibregl-compact-show')
@@ -249,68 +244,84 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
           'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8],
           0, '#ddd8cf', 18, '#d0c7ba', 55, '#b8afa4', 140, '#9b958f',
         ])
-        map.setPaintProperty('building-3d', 'fill-extrusion-opacity', 0.94)
         map.setPaintProperty('building-3d', 'fill-extrusion-vertical-gradient', true)
       }
       installOsmFurniture(map)
       stopAdaptiveQuality = installAdaptiveQuality(map)
-      void loadRealWeather(route.points[0].coordinate, furnitureController.signal).then((current) => {
-        if (wrapRef.current) applyMapWeather(map, wrapRef.current, current)
-        setWeather(`${current.label} · ${Math.round(current.temperatureC)} °C`)
-      }).catch(() => {
-        if (!furnitureController.signal.aborted) setWeather('Tiempo no disponible')
-      })
-      void loadRealOsmFurniture(map, route, furnitureController.signal).catch((error: unknown) => {
-        if (!furnitureController.signal.aborted) console.warn('[Mobiliario OSM]', error)
-      })
-      const routeData = { type: 'Feature' as const, properties: {}, geometry: { type: 'LineString' as const, coordinates: route.points.map((point) => [...point.coordinate]) } }
-      map.addSource('demo-route', { type: 'geojson', data: routeData })
-      // El coche y todas las partes del carril crecen juntos al acercar el mapa.
-      const laneWidth = ['interpolate', ['linear'], ['zoom'], 13, 7, 16, 11, 17.8, 16, 19.5, 29, 21, 46] as maplibregl.ExpressionSpecification
-      const routeWidth = ['interpolate', ['linear'], ['zoom'], 13, 3, 16, 6, 17.8, 10, 19.5, 18, 21, 28] as maplibregl.ExpressionSpecification
-      const shadowWidth = ['interpolate', ['linear'], ['zoom'], 13, 12, 16, 16, 17.8, 21, 19.5, 37, 21, 58] as maplibregl.ExpressionSpecification
-      const edgeOffset = ['interpolate', ['linear'], ['zoom'], 13, 3, 17.8, 6, 19.5, 11, 21, 17] as maplibregl.ExpressionSpecification
-      const leftEdgeOffset = ['interpolate', ['linear'], ['zoom'], 13, -3, 17.8, -6, 19.5, -11, 21, -17] as maplibregl.ExpressionSpecification
-      map.addLayer({ id: 'demo-route-shadow', type: 'line', source: 'demo-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#06101a', 'line-width': shadowWidth, 'line-opacity': .58, 'line-blur': 1.2 } })
-      map.addLayer({ id: 'demo-route-lane', type: 'line', source: 'demo-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#183551', 'line-width': laneWidth, 'line-opacity': .94 } })
-      map.addLayer({ id: 'demo-route-line', type: 'line', source: 'demo-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#167ee8', 'line-width': routeWidth } })
-      map.addLayer({ id: 'demo-route-highlight', type: 'line', source: 'demo-route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#79c9ff', 'line-width': 1.5, 'line-opacity': .9 } })
-      map.addLayer({ id: 'demo-route-edge-left', type: 'line', source: 'demo-route', paint: { 'line-color': '#e6f4ff', 'line-width': 1.1, 'line-offset': leftEdgeOffset, 'line-dasharray': [3, 3], 'line-opacity': .78 } })
-      map.addLayer({ id: 'demo-route-edge-right', type: 'line', source: 'demo-route', paint: { 'line-color': '#e6f4ff', 'line-width': 1.1, 'line-offset': edgeOffset, 'line-dasharray': [3, 3], 'line-opacity': .78 } })
-      addRouteArrow(map)
-      installManeuverPreview(map)
-      map.addSource('route-arrows', { type: 'geojson', data: createFixedRouteArrows(route) })
-      map.addLayer({ id: 'demo-route-arrows', type: 'symbol', source: 'route-arrows', layout: { 'symbol-placement': 'point', 'icon-image': 'route-direction-arrow', 'icon-anchor': 'center', 'icon-offset': [0, 0], 'icon-rotate': ['get', 'bearing'], 'icon-size': ['interpolate', ['linear'], ['zoom'], 13, .55, 17.8, .82, 19.5, 1.45, 21, 2], 'icon-allow-overlap': true, 'icon-ignore-placement': true, 'icon-rotation-alignment': 'map', 'icon-pitch-alignment': 'map' } })
-      map.addSource('route-travelled', { type: 'geojson', data: { ...routeData, geometry: { ...routeData.geometry, coordinates: [routeData.geometry.coordinates[0], routeData.geometry.coordinates[0]] } } })
-      map.addLayer({ id: 'route-travelled-line', type: 'line', source: 'route-travelled', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#65beff', 'line-width': routeWidth, 'line-opacity': .72 } })
+      installRouteLayers(map)
       installGodsEyeLayers(map)
-      // Los escudos de carretera del estilo base deben quedar sobre el carril azul.
-      // El estilo repite CA-34 cada 200 px; damos más espacio para evitar la fila de carteles.
-      if (map.getLayer('highway-shield-non-us')) {
-        map.setLayoutProperty('highway-shield-non-us', 'symbol-spacing', 650)
-        map.moveLayer('highway-shield-non-us')
-      }
-      map.moveLayer('demo-route-arrows')
-      const bounds = new maplibregl.LngLatBounds()
-      route.points.forEach((point) => bounds.extend([...point.coordinate]))
-      map.fitBounds(bounds, { padding: { top: 110, right: 90, bottom: 150, left: 50 }, maxZoom: 15.8, duration: 0 })
-      map.setPitch(58)
+      setReady(true)
     })
     return () => {
-      furnitureController.abort()
+      setReady(false)
+      weatherAtRef.current = null
+      furnitureAreaRef.current = null
       window.clearTimeout(foldAttribution)
       if (globalRefreshRef.current !== null) window.clearInterval(globalRefreshRef.current)
       globalRefreshRef.current = null
       globalAbortRef.current?.abort()
       stopAdaptiveQuality()
-      stopAnimation()
       photorealRef.current?.destroy()
       photorealRef.current = null
       marker.remove()
+      vehicleRef.current = null
       map.remove()
       mapRef.current = null
     }
+  }, [])
+
+  // Coche y cámara: no esperan a que termine de cargar el mapa, que en redes lentas tarda.
+  useEffect(() => {
+    const map = mapRef.current
+    const vehicle = vehicleRef.current
+    if (!map || !vehicle) return
+    const camera = animateDriveMap({
+      map, ...vehicle, route, live: liveTelemetry, memory: memoryRef.current, landscape: landscapeRef, overview: globalViewRef,
+      onElevation: (metres) => setAltitude(Math.round(metres)), onAwayChange: setAway,
+    })
+    cameraRef.current = camera
+    return () => {
+      camera.stop()
+      cameraRef.current = null
+    }
   }, [route, liveTelemetry])
+
+  // Una ruta nueva cambia sus dibujos, no el mapa: al recalcular conduciendo la vista sigue igual.
+  useEffect(() => {
+    const map = mapRef.current
+    if (!map || !ready) return
+    showRoute(map, route)
+    // En el fotograma siguiente ya se sabe si se está circulando con esta ruta o solo mirándola.
+    const frame = requestAnimationFrame(() => {
+      if (liveTelemetry.current.isPlaying || globalViewRef.current) return
+      cameraRef.current?.release()
+      showOverview(map, route)
+    })
+    const controller = new AbortController()
+    const start = route.points[0].coordinate
+    if (!weatherAtRef.current || distanceBetween(weatherAtRef.current, start) > WEATHER_AREA_M) {
+      loadRealWeather(start, controller.signal).then((current) => {
+        weatherAtRef.current = start
+        if (wrapRef.current) applyMapWeather(map, wrapRef.current, current)
+        setWeather(`${current.label} · ${Math.round(current.temperatureC)} °C`)
+      }).catch(() => {
+        if (!controller.signal.aborted) setWeather('Tiempo no disponible')
+      })
+    }
+    const area = furnitureAreaRef.current
+    const [south, west, north, east] = routeBounds(route, 0)
+    if (!area || south < area[0] || west < area[1] || north > area[2] || east > area[3]) {
+      loadRealOsmFurniture(map, route, controller.signal).then(() => {
+        furnitureAreaRef.current = routeBounds(route)
+      }).catch((error: unknown) => {
+        if (!controller.signal.aborted) console.warn('[Mobiliario OSM]', error)
+      })
+    }
+    return () => {
+      cancelAnimationFrame(frame)
+      controller.abort()
+    }
+  }, [route, ready, liveTelemetry])
 
   return (
     <div className={`cockpit-map-wrap${globalView ? ' cockpit-map-wrap--global' : ''}`} ref={wrapRef}>
@@ -322,6 +333,11 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality }: { 
         {/* Sin clave de Google no puede funcionar: no se enseña un botón que no hace nada. */}
         {google3dKey && <MapTool label="3D real" icon="building" pressed={photoreal} onClick={() => { void togglePhotoreal() }} />}
       </div>
+      <div className="cockpit-map-tools cockpit-map-tools--zoom" role="group" aria-label="Zoom del mapa">
+        <button type="button" aria-label="Acercar" onClick={() => cameraRef.current?.zoomBy(1)}><Icon name="plus" size={24} /></button>
+        <button type="button" aria-label="Alejar" onClick={() => cameraRef.current?.zoomBy(-1)}><Icon name="minus" size={24} /></button>
+      </div>
+      {away && !globalView && <button type="button" className="cockpit-map-recenter" onClick={() => cameraRef.current?.follow(landscapeRef.current ? LANDSCAPE_ZOOM : null)}><Icon name="locate" size={22} />Centrar</button>}
       <div className="cockpit-map-place">
         <span className="cockpit-map-place__street"><Icon name="pin" size={18} /><span><strong>{telemetry.roadName || 'Vía sin nombre'}</strong><small>{municipality === null ? 'Localidad no disponible' : municipality || 'Buscando localidad…'}</small></span></span>
         <span><Icon name="cloud" size={16} />{weather}</span>

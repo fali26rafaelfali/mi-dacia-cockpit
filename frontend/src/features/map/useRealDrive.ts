@@ -2,12 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { KnownPosition } from '../../core/emergency'
 import { cockpitStorage } from '../../core/storage'
 import type { TrackPoint } from '../../core/types'
-import { distanceBetween } from './route'
+import { bearingBetween, distanceBetween } from './route'
 import { recordTrack } from './track'
 import { archiveTrip } from './tripHistory'
 import { advanceTrip, type TripFix } from './tripMeter'
-import type { DemoDriveController, DriveRoute, DriveTelemetry, RoutePoint } from './types'
+import type { Coordinate, DemoDriveController, DriveRoute, DriveTelemetry } from './types'
 import { pointAtDistance } from './useDemoDrive'
+import { chooseHeading, projectOnRoute, routeHeading } from './vehicleMotion'
 
 /** Lo máximo que se puede perder si la tablet cierra la app de golpe. */
 const SAVE_EVERY_MS = 10_000
@@ -75,19 +76,6 @@ const initialState = (): RealState => ({
   offRouteSince: null,
 })
 
-function nearestRoutePoint(points: RoutePoint[], coordinate: readonly [number, number]) {
-  let point = points[0]
-  let distanceM = Number.POSITIVE_INFINITY
-  for (const candidate of points) {
-    const candidateDistance = distanceBetween(coordinate, candidate.coordinate)
-    if (candidateDistance < distanceM) {
-      point = candidate
-      distanceM = candidateDistance
-    }
-  }
-  return { point, distanceM }
-}
-
 function telemetryFrom(route: DriveRoute, state: RealState): DriveTelemetry {
   const pose = pointAtDistance(route.points, state.distanceM)
   const useGpsCoordinate = state.coordinate && state.offRoute
@@ -101,6 +89,12 @@ function telemetryFrom(route: DriveRoute, state: RealState): DriveTelemetry {
     roadName: state.offRoute ? 'Fuera de la ruta calculada' : pose.roadName,
     routeSource: route.source,
   }
+}
+
+/** Dónde está el coche respecto a la ruta. El margen crece con la imprecisión del GPS. */
+function placeOnRoute(route: DriveRoute, coordinate: Coordinate, accuracyM: number, expectedM: number) {
+  const { distanceM, offsetM } = projectOnRoute(route.points, coordinate, expectedM)
+  return { distanceM, offRoute: offsetM > Math.max(45, Math.min(100, accuracyM * 1.5)) }
 }
 
 function geolocationError(error: GeolocationPositionError): string {
@@ -163,7 +157,14 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
 
   useEffect(() => {
     // Una ruta nueva cambia la guía, no lo que ya se ha recorrido.
-    const { playing, tripM, elapsedS, maxSpeedKph } = stateRef.current
+    const current = stateRef.current
+    const { playing, tripM, elapsedS, maxSpeedKph, coordinate } = current
+    if (enabled && playing && coordinate) {
+      // Al recalcular en marcha se sigue desde donde está el coche, sin esperar al próximo dato del GPS.
+      const place = placeOnRoute(route, coordinate, current.accuracyM ?? 0, 0)
+      publish({ ...current, ...place, offRouteSince: place.offRoute ? Date.now() : null })
+      return
+    }
     publish({ ...initialState(), playing: enabled && playing, tripM, elapsedS, maxSpeedKph })
   }, [route, publish, enabled])
 
@@ -196,10 +197,7 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
 
     watchRef.current = navigator.geolocation.watchPosition((position) => {
       const coordinate = [position.coords.longitude, position.coords.latitude] as const
-      const nearest = nearestRoutePoint(route.points, coordinate)
       const accuracyM = position.coords.accuracy
-      const snapLimitM = Math.max(45, Math.min(100, accuracyM * 1.5))
-      const offRoute = nearest.distanceM > snapLimitM
       const previous = previousRawRef.current
       const deltaS = previous ? Math.max(.1, (position.timestamp - previous.timestamp) / 1000) : 0
       const derivedSpeed = previous && deltaS > 0 ? distanceBetween(previous.coordinate, coordinate) / deltaS * 3.6 : 0
@@ -209,6 +207,10 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       const lastPoint = trackRef.current.at(-1)?.at(-1)
       const isNewTrip = lastPoint !== undefined && position.timestamp - lastPoint[2] > NEW_TRIP_AFTER_MS && startNewTrip()
       const current = stateRef.current
+      const { distanceM, offRoute } = placeOnRoute(route, coordinate, accuracyM, current.distanceM + speedKph / 3.6 * deltaS)
+      // Hay tablets que no dan el rumbo: se saca de los dos últimos puntos si se ha movido lo bastante.
+      const course = previous && distanceBetween(previous.coordinate, coordinate) > 5 ? bearingBetween(previous.coordinate, coordinate) : null
+      const gpsDeg = position.coords.heading == null || Number.isNaN(position.coords.heading) ? course : position.coords.heading
       const now = Date.now()
       const trip = advanceTrip(tripAnchorRef.current, { coordinate, timestamp: position.timestamp, accuracyM, speedMps: position.coords.speed })
       recordTrack(trackRef.current, tripAnchorRef.current, trip)
@@ -216,10 +218,10 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
       publish({
         ...current,
         coordinate,
-        distanceM: Math.max(0, Math.min(route.distanceM, nearest.point.distanceM)),
+        distanceM,
         speedKph,
         maxSpeedKph: Math.max(current.maxSpeedKph, speedKph),
-        bearingDeg: position.coords.heading == null || Number.isNaN(position.coords.heading) ? nearest.point.bearingDeg : position.coords.heading,
+        bearingDeg: chooseHeading({ gpsDeg, routeDeg: routeHeading(route.points, distanceM, 3, 4), offRoute, speedKph, previousDeg: current.bearingDeg }),
         accuracyM,
         altitudeM: position.coords.altitude,
         offRoute,

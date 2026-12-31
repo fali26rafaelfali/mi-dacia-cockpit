@@ -1,3 +1,4 @@
+import { CAR_IDS, CARS, carImage } from '../core/cars'
 import { SPEED_WARNING_RANGE } from '../core/storage'
 import { FUEL_TYPES, type CockpitSettings } from '../core/types'
 import { FUELS } from '../features/fuel/fuelPrices'
@@ -27,6 +28,14 @@ export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupporte
   const changeSpeed = (step: number) => onChange({ speedWarningKph: Math.min(SPEED_WARNING_RANGE.max, Math.max(SPEED_WARNING_RANGE.min, (speedWarningKph ?? DEFAULT_WARNING_KPH) + step)) })
   return (
     <DialogFrame title="Ajustes" eyebrow="Se guardan en esta tablet" icon="sliders" closeLabel="Cerrar" onClose={onClose}>
+      <fieldset className="cockpit-cars">
+        <legend>Coche que llevas</legend>
+        {CAR_IDS.map((id) => <label key={id}>
+          <img src={carImage(CARS[id].images.portrait)} alt="" />
+          <input type="radio" name="car" value={id} checked={settings.car === id} onChange={() => onChange({ car: id })} />
+          <span><strong>{CARS[id].brand}</strong> <small>{CARS[id].model}</small></span>
+        </label>)}
+      </fieldset>
       <Switch label="Voz" detail={voiceSupported ? 'Giros, localidades, lluvia y avisos' : 'Este navegador no tiene voz'} checked={voiceEnabled} onChange={(checked) => onChange({ voiceEnabled: checked })} />
       {voiceEnabled && recordedVoice && <>
         <Switch label="Voz natural" detail={settings.recordedVoice ? 'Grabada: no dice los nombres de las calles' : 'Habla la de la tablet, que sí dice las calles'} checked={settings.recordedVoice} onChange={(checked) => onChange({ recordedVoice: checked })} />

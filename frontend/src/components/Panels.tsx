@@ -1,4 +1,5 @@
 import type { DiagnosticItem, StatusItem, SystemState, TripData, VehicleAlert } from './cockpit.types'
+import type { CarId } from '../core/cars'
 import { decimal } from '../core/format'
 import { Car3D } from '../features/map/Car3D'
 import type { ThenInstruction } from '../features/map/navigation'
@@ -27,6 +28,7 @@ function Tile({ icon, label, value, unit, ratio, wide = false }: { icon: IconNam
 }
 
 export interface VehicleStatusProps {
+  car: CarId
   dataMode?: 'demo' | 'gps' | 'obd'
   fuelPercent?: number
   rangeKm: number
@@ -60,6 +62,7 @@ const shortDuration = (seconds: number) => {
 }
 
 export function VehicleStatus({
+  car,
   dataMode = 'demo',
   fuelPercent,
   rangeKm,
@@ -91,7 +94,7 @@ export function VehicleStatus({
       {backupDays !== null && <button type="button" className="cockpit-alert" onClick={onBackupClick}>
         <Icon name="backup" size={18} /><span><strong>Copia de seguridad</strong> {backupDays} días de datos sin guardar</span><Icon name="chevron" size={16} />
       </button>}
-      <Car3D />
+      <Car3D car={car} />
       {journeyOnly ? <>
         <div className="cockpit-fuel">
           <div className="cockpit-fuel__meta">

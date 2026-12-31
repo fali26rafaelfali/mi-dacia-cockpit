@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { CARS, type CarId } from '../core/cars'
 import { describeUnknownCode, searchFaultCodes } from '../features/faults/faultCodes'
 import { DialogFrame } from './DialogFrame'
 import { Field } from './Fields'
@@ -6,7 +7,7 @@ import { Icon } from './Icon'
 
 const MAX_SHOWN = 40
 
-export function FaultCodesDialog({ onClose }: { onClose: () => void }) {
+export function FaultCodesDialog({ car, onClose }: { car: CarId; onClose: () => void }) {
   const [query, setQuery] = useState('')
   const found = searchFaultCodes(query)
   const unknown = describeUnknownCode(query)
@@ -19,7 +20,7 @@ export function FaultCodesDialog({ onClose }: { onClose: () => void }) {
       <div className="cockpit-list cockpit-list--codes">{shown.map(({ code, text }) => <article key={code}>
         <strong>{code}</strong>
         <p>{text}</p>
-        {unknown && <div className="cockpit-list__actions"><a className="cockpit-chip-button" href={`https://www.google.com/search?q=${code}+Dacia+Sandero`} target="_blank" rel="noreferrer"><Icon name="search" size={16} />Buscar en internet</a></div>}
+        {unknown && <div className="cockpit-list__actions"><a className="cockpit-chip-button" href={`https://www.google.com/search?q=${encodeURIComponent(`${code} ${CARS[car].searchName}`)}`} target="_blank" rel="noreferrer"><Icon name="search" size={16} />Buscar en internet</a></div>}
       </article>)}</div>
       {!unknown && found.length > MAX_SHOWN && <p className="cockpit-dialog__note">Se muestran {MAX_SHOWN} de {found.length}. Escribe el código para encontrar el tuyo.</p>}
     </DialogFrame>

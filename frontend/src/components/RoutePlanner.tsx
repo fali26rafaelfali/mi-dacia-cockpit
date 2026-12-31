@@ -7,6 +7,7 @@ import type { Coordinate } from '../features/map/types'
 import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../features/places/goThere'
 import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
 import { isOnlySimilar, searchBackup } from '../features/places/backup'
+import { CAPITALS, capitalOf } from '../features/places/capitals'
 import { missingNumber, searchPlaces } from '../features/places/search'
 import { canSuggest, fitsQuery, SUGGEST_AFTER_MS, suggestPlaces } from '../features/places/suggest'
 import { spokenDestination } from '../features/voice/dictation'
@@ -32,7 +33,8 @@ const MAX_SAVED_ERROR_M = 100
 const MAX_SHOWN = 8
 
 /** El mismo sitio viene de lo guardado y del buscador, con el punto algo cambiado y a veces sin dirección. */
-const isRepeated = (a: Destination, b: Destination) => isSamePlace(a, b) || (a.label === b.label && (a.address === b.address || !a.address || !b.address) && distanceBetween(a.coordinate, b.coordinate) < 3_000)
+const isRepeated = (a: Destination, b: Destination) => isSamePlace(a, b)
+  || (a.label === b.label && (a.address === b.address || !a.address || !b.address || CAPITALS.includes(a) || CAPITALS.includes(b)) && distanceBetween(a.coordinate, b.coordinate) < 3_000)
 const placeKey = ({ label, coordinate }: Destination) => `${label}|${coordinate.join(',')}`
 
 /** Enciende el GPS al abrir la ventana, si ya hay permiso: al elegir destino no hay que esperar a que coja señal. */
@@ -75,6 +77,22 @@ function PlaceButton({ icon, title, detail, aside, busy, disabled, onClick }: {
   )
 }
 
+/** De dónde se sale y a dónde se va, siempre a la vista: se toca el que se quiera cambiar. */
+function Legs({ from, to, choosing, disabled, onChoose }: { from: string; to?: string; choosing: 'origin' | 'go'; disabled: boolean; onChoose: (leg: 'origin' | 'go') => void }) {
+  const leg = (id: 'origin' | 'go', icon: IconName, name: string, value: string) => (
+    <button type="button" aria-pressed={choosing === id} disabled={disabled} onClick={() => onChoose(id)}>
+      <Icon name={icon} /><span><small>{name}</small> <strong>{value}</strong></span>
+    </button>
+  )
+  return (
+    <div className="cockpit-legs" role="group" aria-label="Tu ruta">
+      {leg('origin', 'locate', 'Sales de', from)}
+      <Icon name="chevron" size={20} />
+      {leg('go', 'flag', 'Vas a', to ?? 'Elige el destino')}
+    </div>
+  )
+}
+
 function Towns({ disabled, onPick }: { disabled: boolean; onPick: (town: Destination) => void }) {
   return (
     <div className="cockpit-places__towns" role="group" aria-label="Pueblos">
@@ -84,7 +102,7 @@ function Towns({ disabled, onPick }: { disabled: boolean; onPick: (town: Destina
 }
 
 /** Al escribir salen los sitios guardados y las sugerencias; Buscar consulta a fondo. */
-function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick, onListening, children }: {
+function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick, onListening, services = true, children }: {
   label: string
   /** Sitios que ya se conocen y se ofrecen al momento. Sin ellos no hay sugerencias: solo se consulta al pulsar Buscar. */
   known?: Destination[]
@@ -96,6 +114,8 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   onPick: (place: Destination) => void
   /** Se abre o se cierra el micrófono: la app tiene que callarse para no oírse a sí misma. */
   onListening?: (listening: boolean) => void
+  /** Ofrece buscar gasolineras, farmacias… */
+  services?: boolean
   children?: ReactNode
 }) {
   const id = useId()
@@ -138,9 +158,11 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
     try {
       let failure: unknown = null
       const mapped = await searchPlaces(text, near, controller.signal).catch((reason: unknown) => { failure = reason; return [] })
-      const places = mapped.length ? mapped : await searchBackup(text, near, controller.signal)
+      const found = mapped.length ? mapped : await searchBackup(text, near, controller.signal)
+      const capital = suggests && capitalOf(text)
+      const places = capital ? [capital, ...found.filter((place) => !isRepeated(capital, place))] : found
       if (failure && !places.length) throw failure
-      if (!controller.signal.aborted) setFound({ query: text, places, similar: !mapped.length && isOnlySimilar(text, places) })
+      if (!controller.signal.aborted) setFound({ query: text, places, similar: !mapped.length && !capital && isOnlySimilar(text, places) })
     } catch {
       if (controller.signal.aborted) return
       setFound(null)
@@ -177,13 +199,13 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   const offered = !suggests || found || typed.length < 2 ? [] : [...known, ...suggested]
     .filter((place, index, all) => fitsQuery(typed, place) && all.findIndex((other) => isRepeated(other, place)) === index).slice(0, MAX_SHOWN)
   const list = (places: Destination[]) => <div className="cockpit-places cockpit-places--list">{places.map((place) => (
-    <PlaceButton key={placeKey(place)} icon={known?.includes(place) ? 'history' : 'pin'} title={place.label} detail={place.address} aside={measureFrom ? `A ${formatKm(distanceBetween(measureFrom, place.coordinate))}` : undefined} busy={busyOn(place)} disabled={disabled} onClick={() => onPick(place)} />
+    <PlaceButton key={placeKey(place)} icon={'at' in place ? 'history' : 'pin'} title={place.label} detail={place.address} aside={measureFrom ? `A ${formatKm(distanceBetween(measureFrom, place.coordinate))}` : undefined} busy={busyOn(place)} disabled={disabled} onClick={() => onPick(place)} />
   ))}</div>
 
   return <>
     <form className="cockpit-place-search" role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); void search(typed) }}>
       <label htmlFor={id}>{label}</label>
-      <input ref={inputRef} id={id} value={query} onChange={(event) => change(event.target.value)} autoComplete="off" enterKeyHint="search" placeholder={listening ? dictation.partial || 'Di a dónde quieres ir…' : 'Calle y pueblo, negocio o «farmacia»'} />
+      <input ref={inputRef} id={id} value={query} onChange={(event) => change(event.target.value)} autoComplete="off" enterKeyHint="search" placeholder={listening ? dictation.partial || 'Di el sitio…' : 'Calle y pueblo, negocio o «farmacia»'} />
       {suggests && dictation.supported && <button type="button" className={listening ? 'cockpit-icon-button cockpit-mic is-listening' : 'cockpit-icon-button cockpit-mic'} aria-label={listening ? 'Dejar de escuchar' : 'Decirlo de viva voz'} aria-pressed={listening} disabled={searching || disabled} onClick={listen}><Icon name="mic" size={24} /></button>}
       <button type="submit" className="cockpit-button" disabled={searching || disabled}><Icon name="search" size={20} />{searching ? 'Buscando…' : 'Buscar'}</button>
     </form>
@@ -200,7 +222,7 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
       {found.places.length > 0 && list(found.places)}
       <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={clear}>Quitar resultados</button>
     </> : offered.length > 0 ? list(offered) : <>
-      {suggests && <div className="cockpit-places__towns" role="group" aria-label="Cerca de aquí">
+      {suggests && services && <div className="cockpit-places__towns" role="group" aria-label="Cerca de aquí">
         {NEARBY.map((kind) => <button key={kind} type="button" className="cockpit-chip-button" aria-label={`Buscar ${kind.toLocaleLowerCase('es')} cerca`} disabled={searching || disabled} onClick={() => { setQuery(kind); void search(kind) }}>{kind}</button>)}
       </div>}
       {children}
@@ -210,7 +232,7 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
 
 type View = 'go' | 'stop' | 'edit' | 'origin' | FixedPlace
 
-const TITLES: Record<View, string> = { go: '¿A dónde vamos?', stop: 'Añadir una parada', edit: 'Editar destinos', origin: 'Elegir otra salida', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
+const TITLES: Record<View, string> = { go: '¿A dónde vamos?', stop: 'Añadir una parada', edit: 'Editar destinos', origin: '¿De dónde sales?', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
 
 export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastKnown, near, onGoFromHere, onRoute, onStop, onListening, onClose }: {
   initialView?: 'go' | 'stop'
@@ -230,6 +252,8 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
   const [view, setView] = useState<View>(initialView)
   /** Sin elegir otra, se sale de donde está el coche. */
   const [origin, setOrigin] = useState<Destination | null>(null)
+  /** El destino que se ha tocado, mientras se calcula la ruta o si no ha salido. */
+  const [target, setTarget] = useState<Destination | null>(null)
   const [busy, setBusy] = useState<{ key: string; text: string; canClose: boolean } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -252,6 +276,7 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
 
   const go = async (to: Destination) => {
     const key = placeKey(to)
+    setTarget(to)
     setError('')
     setNotice('')
     try {
@@ -301,16 +326,18 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
   const busyOn = (place: Destination) => busy?.key === placeKey(place) ? busy.text : undefined
   const measured: Coordinate | null = lastKnown && [lastKnown.longitude, lastKnown.latitude]
   const search = { near: origin?.coordinate ?? measured ?? near, measureFrom: origin?.coordinate ?? measured, disabled, busyOn, onListening }
-  const known: Destination[] = [...FIXED.flatMap((kind) => places[kind] ? [{ ...places[kind], label: FIXED_NAMES[kind], address: places[kind].label }] : []), ...places.recent, ...TOWNS]
+  const known: Destination[] = [...FIXED.flatMap((kind) => places[kind] ? [{ ...places[kind], label: FIXED_NAMES[kind], address: places[kind].label }] : []), ...places.recent, ...TOWNS, ...CAPITALS]
   const back = <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => show('go')}>Volver</button>
   const messages = <>
     {error && <p ref={errorRef} className="cockpit-dialog__error" role="alert">{error}</p>}
     {!error && notice && <p className="cockpit-dialog__ok" role="status">{notice}</p>}
   </>
+  const leaveFrom = (place: Destination | null) => { setOrigin(place); setTarget(null); show('go') }
   const hasPlaces = Boolean(places.home || places.work || places.recent.length)
 
   return (
-    <DialogFrame title={TITLES[view]} eyebrow={view === 'go' ? origin ? `Salida: ${origin.label}` : 'Salida: donde estás ahora' : undefined} icon="route" className="cockpit-dialog--wide" closeLabel="Cerrar" onClose={() => { if (!busy || busy.canClose) onClose() }}>
+    <DialogFrame title={TITLES[view]} icon="route" className="cockpit-dialog--wide" closeLabel="Cerrar" onClose={() => { if (!busy || busy.canClose) onClose() }}>
+      {(view === 'go' || view === 'origin') && <Legs from={origin?.label ?? 'Donde estoy ahora'} to={target?.label} choosing={view} disabled={disabled} onChoose={show} />}
       {messages}
       {view === 'go' && <PlaceSearch key="go" label="Buscar destino" known={known} {...search} onPick={(place) => { void go(place) }}>
         <div className="cockpit-places">{FIXED.map((kind) => {
@@ -325,22 +352,23 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
           <div className="cockpit-places">{places.recent.map((place) => <PlaceButton key={placeKey(place)} icon="history" title={place.label} detail={place.address} busy={busyOn(place)} disabled={disabled} onClick={() => { void go(place) }} />)}</div>
         </>}
         <Towns disabled={disabled} onPick={(town) => { void go(town) }} />
-        <div className="cockpit-form-actions">
-          {origin
-            ? <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => setOrigin(null)}><Icon name="locate" size={20} />Salir de donde estoy</button>
-            : <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('origin')}><Icon name="locate" size={20} />Elegir otra salida</button>}
+        {(hasPlaces || onStop) && <div className="cockpit-form-actions">
           {hasPlaces && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('edit')}><Icon name="list" size={20} />Editar destinos</button>}
           {onStop && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('stop')}><Icon name="plus" size={20} />Añadir parada</button>}
-        </div>
+        </div>}
       </PlaceSearch>}
       {view === 'stop' && <PlaceSearch key="stop" label="Buscar dónde parar" known={known} {...search} onPick={(place) => { void addStop(place) }}>
         <p className="cockpit-dialog__note">La ruta pasará por ahí y seguirá después hasta tu destino.</p>
         <Towns disabled={disabled} onPick={(town) => { void addStop(town) }} />
         {initialView === 'go' && back}
       </PlaceSearch>}
-      {view === 'origin' && <PlaceSearch key="origin" label="Buscar salida" known={known} {...search} onPick={(place) => { setOrigin(place); show('go') }}>
-        <Towns disabled={disabled} onPick={(town) => { setOrigin(town); show('go') }} />
-        {back}
+      {view === 'origin' && <PlaceSearch key="origin" label="Buscar salida" known={known} {...search} services={false} onPick={leaveFrom}>
+        <div className="cockpit-places">
+          <PlaceButton icon="locate" title="Donde estoy ahora" detail="Para conducir: la app te va guiando" disabled={disabled} onClick={() => leaveFrom(null)} />
+          {known.filter((place) => 'at' in place).map((place) => <PlaceButton key={placeKey(place)} icon={place.label === FIXED_NAMES.home ? 'home' : place.label === FIXED_NAMES.work ? 'briefcase' : 'history'} title={place.label} detail={place.address} disabled={disabled} onClick={() => leaveFrom(place)} />)}
+        </div>
+        <Towns disabled={disabled} onPick={leaveFrom} />
+        <p className="cockpit-dialog__note">Si sales de otro sitio, verás la ruta, los kilómetros y el tiempo antes de ir. Para que te guíe, la salida tiene que ser donde estás.</p>
       </PlaceSearch>}
       {(view === 'home' || view === 'work') && <PlaceSearch key={view} label="Buscar dirección" {...search} onPick={(place) => saveFixed(view, place)}>
         <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => { void saveHere(view) }}><Icon name="locate" size={20} />{busy ? busy.text : 'Estoy ahí ahora: usar mi posición'}</button>

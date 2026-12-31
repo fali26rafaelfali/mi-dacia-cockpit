@@ -1,8 +1,13 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { areaAround, missingNumber, parseSearch, searchPlaces } from './search'
+import { areaAround, isNearbyService, missingNumber, parseSearch, searchPlaces, SERVICE_KINDS } from './search'
+import { SEARCHES } from './places'
 
 const LA_LINEA = [-5.3495, 36.1688] as const
 const result = (patch: object) => ({ name: '', addresstype: 'road', lat: '36.2', lon: '-5.3', ...patch })
+
+test('todo lo que se ofrece como botón se busca por lo que es', () => {
+  expect([...SERVICE_KINDS, ...SEARCHES].filter((kind) => !isNearbyService(kind))).toEqual([])
+})
 
 test('cada resultado lleva un nombre que se entiende, también los portales', () => {
   const [portal, shop, street] = parseSearch([

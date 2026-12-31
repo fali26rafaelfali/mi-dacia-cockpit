@@ -15,6 +15,11 @@ export const TOWNS: Destination[] = [
   { label: 'Sotogrande', coordinate: [-5.2724, 36.2851] },
   { label: 'Tarifa', coordinate: [-5.6044, 36.013] },
 ]
+export const MAX_SEARCHES = 12
+/** Lo que se busca cerca con un toque, mientras no se cambie. */
+export const SEARCHES = ['Gasolinera', 'Farmacia', 'Supermercado', 'Aparcamiento', 'Cajero', 'Taller']
+/** Sin mirar mayúsculas ni tildes. */
+export const isSameSearch = (a: string, b: string) => a.localeCompare(b, 'es', { sensitivity: 'base' }) === 0
 /** Más cerca que esto es el mismo sitio aunque el nombre no coincida. */
 const SAME_PLACE_M = 40
 
@@ -41,10 +46,17 @@ export function setFixedPlace(places: Places, kind: FixedPlace, destination: Des
 
 const newest = (now: SavedPlace | null, saved: SavedPlace | null) => saved && (!now || saved.at > now.at) ? saved : now
 
-/** Al restaurar una copia se suman los destinos y los pueblos, y en Casa y Trabajo gana el que se guardó más tarde. */
+/** Lo de la tablet y lo que falte de la copia. Si no falta nada, la misma lista. */
+function joined<T>(now: T[] | undefined, saved: T[] | undefined, max: number, isSame: (a: T, b: T) => boolean): T[] | undefined {
+  if (!now || !saved) return now ?? saved
+  const missing = saved.filter((item) => !now.some((other) => isSame(other, item))).slice(0, Math.max(0, max - now.length))
+  return missing.length ? [...now, ...missing] : now
+}
+
+/** Al restaurar una copia se suman los destinos y los botones, y en Casa y Trabajo gana el que se guardó más tarde. */
 export function mergePlaces(now: Places, saved: Places): Places {
-  const missing = now.towns && saved.towns?.filter((town) => !now.towns!.some((other) => isSamePlace(other, town))).slice(0, Math.max(0, MAX_TOWNS - now.towns.length))
-  const towns = now.towns && missing?.length ? [...now.towns, ...missing] : now.towns ?? saved.towns
+  const towns = joined(now.towns, saved.towns, MAX_TOWNS, isSamePlace)
+  const searches = joined(now.searches, saved.searches, MAX_SEARCHES, isSameSearch)
   const fixed = { home: newest(now.home, saved.home), work: newest(now.work, saved.work) }
-  return { ...fixed, recent: tidyRecent({ ...fixed, recent: [...now.recent, ...saved.recent].sort((a, b) => b.at - a.at) }), ...(towns && { towns }) }
+  return { ...fixed, recent: tidyRecent({ ...fixed, recent: [...now.recent, ...saved.recent].sort((a, b) => b.at - a.at) }), ...(towns && { towns }), ...(searches && { searches }) }
 }

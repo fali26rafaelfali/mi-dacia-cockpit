@@ -46,6 +46,7 @@ const SERVICES: readonly (readonly [string, string, string])[] = [
   ['hotel(?:es)?', 'tourism=hotel', 'Hotel'],
   ['playas?', 'natural=beach', 'Playa'],
 ]
+export const SERVICE_KINDS = SERVICES.map(([, , kind]) => kind)
 
 export interface GeocodeResult {
   name?: string

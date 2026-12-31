@@ -41,6 +41,9 @@ test('los pueblos de la copia se suman a los de la tablet; sin cambiarlos no se 
   expect(mergePlaces(mine, { ...EMPTY, towns: [south, west] }).towns).toEqual([north, south, west])
   // Si no falta ninguno es la misma lista: la copia no cambia nada.
   expect(mergePlaces(mine, { ...EMPTY, towns: [south] }).towns).toBe(mine.towns)
+  // Con lo que se busca cerca, igual, sin mirar tildes ni mayúsculas.
+  expect(mergePlaces({ ...EMPTY, searches: ['Cafetería'] }, { ...EMPTY, searches: ['cafeteria', 'Mercadona'] }).searches).toEqual(['Cafetería', 'Mercadona'])
+  expect(parsePlaces({ searches: ['Farmacia', 5, ' '] }).searches).toEqual(['Farmacia'])
   // Haberlos quitado todos también es una elección.
   expect(parsePlaces({ towns: [] }).towns).toEqual([])
   expect(parsePlaces({ towns: [north, null, { label: 'Sin sitio' }] }).towns).toEqual([north])

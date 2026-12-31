@@ -1,4 +1,4 @@
-export const CAR_IDS = ['dacia', 'kia'] as const
+export const CAR_IDS = ['dacia', 'kia', 'leon'] as const
 export type CarId = (typeof CAR_IDS)[number]
 
 export interface Car {
@@ -21,6 +21,10 @@ export const CARS: Record<CarId, Car> = {
   kia: {
     brand: 'Kia', model: 'Sportage', searchName: 'Kia Sportage', lengthM: 4.44, frameM: 5,
     images: { views: 'kia-sportage', top: 'kia-sportage-top', portrait: 'kia-sportage-render', cabin: 'cabina-sportage', wheel: 'volante-sportage', hood: 'capo-sportage' },
+  },
+  leon: {
+    brand: 'SEAT', model: 'León', searchName: 'Seat Leon', lengthM: 4.18, frameM: 4.7,
+    images: { views: 'seat-leon', top: 'seat-leon-top', portrait: 'seat-leon-render', cabin: 'cabina-leon', wheel: 'volante-leon', hood: 'capo-leon' },
   },
 }
 

@@ -477,6 +477,12 @@
 .cockpit-dialog__section{margin:4px 0 -4px;color:var(--muted);font-size:13px;font-weight:600}
 .cockpit-dialog p.cockpit-dialog__source{font-size:12px;text-align:center}
 .cockpit-legs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px}
+.cockpit-stops{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.cockpit-stops>small{margin-right:2px;color:var(--muted);font-size:13px;font-weight:600}
+.cockpit-chip-button.is-stop{max-width:100%;border-color:var(--accent-graphic);background:var(--accent-soft)}
+.cockpit-chip-button.is-stop .cockpit-icon:first-child{color:var(--accent-text)}
+.cockpit-chip-button .cockpit-icon{flex:none}
+.cockpit-stops .cockpit-chip-button span,.cockpit-places__towns .cockpit-chip-button span{overflow:hidden;max-width:230px;text-overflow:ellipsis}
 .cockpit-legs>.cockpit-icon{color:var(--muted)}
 .cockpit-legs button{display:flex;align-items:center;gap:12px;min-width:0;min-height:62px;padding:8px 14px;border:2px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text);text-align:left;transition:background-color .15s ease,border-color .15s ease}
 .cockpit-legs button:hover:not(:disabled){background:var(--surface-2)}

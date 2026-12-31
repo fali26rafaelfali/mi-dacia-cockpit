@@ -109,6 +109,7 @@ test('una parada se añade sin perder el destino, y al pasar por ella se quita s
   expect(screen.queryByRole('dialog')).toBeNull()
   expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate, TALLER.coordinate])
   expect(eta().textContent).toContain('Destino · 1 paradaTaller')
+  expect(notice()).toContain('Parada añadida: Bar InventadoPasas por ahí antes de llegar a Taller')
   expect(saved('cockpit_active_destination')).toMatchObject({ label: 'Taller', stops: [BAR] })
   // Ir a una parada no es elegir otro destino.
   expect(saved('cockpit_places').recent.map(({ label }: { label: string }) => label)).toEqual(['Taller', 'Bar Inventado'])
@@ -126,6 +127,47 @@ test('una parada se añade sin perder el destino, y al pasar por ella se quita s
   expect(eta().textContent).not.toContain('parada')
   expect(saved('cockpit_active_destination').stops).toEqual([])
   expect(routes).toHaveLength(asked)
+})
+
+test('una parada puesta antes que el destino se queda a la vista y entra en la ruta que se elija', async () => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ ...TALLER, at: 2 }, { ...BAR, at: 1 }] }))
+  render(<App />)
+  await wait(100)
+  const asked = routes.length
+  press('Ruta')
+  press('Añadir parada')
+  fireEvent.change(screen.getByLabelText('Buscar dónde parar'), { target: { value: 'Bar' } })
+  press(/^Bar Inventado/)
+  await wait(100)
+  expect(screen.getByRole('status').textContent).toBe('Parada añadida: Bar Inventado. Ahora elige el destino.')
+  // La ruta de prueba no pasa por ahí: ni se recalcula ni se dice que la lleva.
+  expect(routes).toHaveLength(asked)
+  expect(eta().textContent).not.toContain('parada')
+
+  // Cerrar la ventana no la borra.
+  press('Cerrar')
+  press('Ruta')
+  expect(screen.getByRole('button', { name: 'Quitar la parada Bar Inventado' })).toBeTruthy()
+  press(/^Taller/)
+  await act(async () => { asking.at(-1)!({ coords: { longitude: HERE[0], latitude: HERE[1], accuracy: 8 }, timestamp: Date.now() } as GeolocationPosition) })
+  await wait(100)
+  await sendFix(HERE)
+  expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate, TALLER.coordinate])
+  expect(eta().textContent).toContain('Destino · 1 paradaTaller')
+  expect(notice()).toContain('Pasas antes por Bar InventadoY después sigues hasta Taller')
+  press('Ver paradas')
+  expect(dialogText()).toContain('Bar InventadoParada en 4,5 km')
+  expect(notice()).toBeNull()
+  press('Cerrar')
+
+  // La ventana enseña el viaje puesto, y desde ella también se quita.
+  press('Ruta')
+  expect(screen.getByRole('button', { name: 'Vas a Taller' })).toBeTruthy()
+  press('Quitar la parada Bar Inventado')
+  await wait(100)
+  expect(routes.at(-1)!.places).toEqual([HERE, TALLER.coordinate])
+  expect(screen.queryByRole('button', { name: 'Quitar la parada Bar Inventado' })).toBeNull()
+  expect(saved('cockpit_active_destination').stops).toEqual([])
 })
 
 test('si se quita una parada, o ya es el destino, se dice y se recalcula', async () => {

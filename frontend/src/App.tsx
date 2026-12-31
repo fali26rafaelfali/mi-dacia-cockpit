@@ -41,7 +41,7 @@ import { findRoute } from './features/offline/findRoute'
 import { estimatePackBytes } from './features/offline/routePack'
 import { useRoutePack } from './features/offline/useRoutePack'
 import { assertFar, findPosition, Notice } from './features/places/goThere'
-import { addStop, MAX_STOPS, pendingStops, stopDistances } from './features/trip/stops'
+import { addStop, MAX_STOPS, orderStops, pendingStops, stopDistances } from './features/trip/stops'
 import { arrivalMessage } from './features/trip/shareArrival'
 import { useAutoParking } from './features/trip/useAutoParking'
 import { rerouteWaitMs } from './features/map/reroute'
@@ -97,7 +97,9 @@ function App() {
   const [resumedNotice, setResumedNotice] = useState(auto)
   const [parkedNotice, setParkedNotice] = useState(false)
   /** La ruta que se mira sale de otro sitio, y si aún se avisa de ello: el coche no está allí. */
-  const [planned, setPlanned] = useState<{ notice: boolean } | null>(null)
+  const [planned, setPlanned] = useState<{ from: Destination; notice: boolean } | null>(null)
+  /** Se acaba de poner una parada, o de elegir destino con alguna puesta: se dice dónde queda. */
+  const [stopNotice, setStopNotice] = useState<{ title: string; detail: string } | null>(null)
   /** El destino del que ya se ha avisado de sus peajes. */
   const [tollsSeenFor, setTollsSeenFor] = useState<Destination | null>(null)
   const [rain, setRain] = useState<RainAhead | null>(null)
@@ -424,18 +426,23 @@ function App() {
     }
   }
 
-  const chooseRoute = (from: Destination, to: Destination, mode: 'demo' | 'real') => requestRoute({ from: from.coordinate, to, stops: [] }, () => {
-    demo.reset()
-    demoMaxSpeedRef.current = 0
-    if (driveMode === 'real' && mode === 'real') real.play()
-    setDriveMode(mode)
-    setPlanned(mode === 'demo' ? { notice: true } : null)
-    setDestination(to)
-    setRouteLabels({ from: from.label, to: to.label })
-    savePlaces(rememberDestination(places, to, Date.now()))
-    setResumedNotice(false)
-    setDialog(null)
-  })
+  /** `through`: las paradas que ya estaban puestas en la ventana de la ruta. */
+  const chooseRoute = (from: Destination, to: Destination, mode: 'demo' | 'real', through: Destination[] = []) => {
+    const via = orderStops(from.coordinate, through.filter((place) => !isSamePlace(place, from) && !isSamePlace(place, to)), to.coordinate)
+    return requestRoute({ from: from.coordinate, to, stops: via }, () => {
+      demo.reset()
+      demoMaxSpeedRef.current = 0
+      if (driveMode === 'real' && mode === 'real') real.play()
+      setDriveMode(mode)
+      setPlanned(mode === 'demo' ? { from, notice: true } : null)
+      setStopNotice(mode === 'real' && via.length ? { title: `Pasas antes por ${via.length === 1 ? via[0].label : `${via.length} paradas`}`, detail: `Y después sigues hasta ${to.label}` } : null)
+      setDestination(to)
+      setRouteLabels({ from: from.label, to: to.label })
+      savePlaces(rememberDestination(places, to, Date.now()))
+      setResumedNotice(false)
+      setDialog(null)
+    })
+  }
 
   /** Una ruta nueva deja la demo parada en la salida: si estaba en marcha, sigue. */
   const replayDemoRef = useRef(false)
@@ -459,13 +466,30 @@ function App() {
       else setRouteLabels({ from: 'Ubicación actual', to: destination.label })
     })
   }
-  const addStopHere = async (place: Destination) => {
-    if (stops.length >= MAX_STOPS) throw new Notice(`Ya hay ${MAX_STOPS} paradas. Quita alguna en «Este viaje».`)
-    if (isSamePlace(place, destination)) throw new Notice('Ese sitio ya es tu destino.')
+  const assertNewStop = (place: Destination) => {
+    if (stops.length >= MAX_STOPS) throw new Notice(`Ya hay ${MAX_STOPS} paradas: quita alguna antes de poner otra.`)
     if (stops.some((other) => isSamePlace(other, place))) throw new Notice('Esa parada ya está puesta.')
+  }
+  const addStopHere = async (place: Destination) => {
+    assertNewStop(place)
+    if (isSamePlace(place, destination)) throw new Notice('Ese sitio ya es tu destino.')
     if (driveMode === 'real' && real.gpsCoordinate) assertFar(real.gpsCoordinate, place)
     await replan(awaitingRoute ? [...stops, place] : addStop(stops, place, route, drive.telemetry.distanceM))
+    setStopNotice({ title: `Parada añadida: ${place.label}`, detail: `Pasas por ahí antes de llegar a ${destination.label}` })
     setDialog(null)
+  }
+  /** Las paradas van en la ruta que hay. Sin destino elegido quedan apuntadas y entran en la que se elija. */
+  const stopsInRoute = chosen || (driveMode === 'demo' && Boolean(route.stops?.length))
+  const addPlannedStop = async (place: Destination) => {
+    if (stopsInRoute) { await addStopHere(place); return }
+    assertNewStop(place)
+    setStops([...stops, place])
+  }
+  const removeStop = async (index: number) => {
+    const left = stops.toSpliced(index, 1)
+    setStopNotice(null)
+    if (stopsInRoute) await replan(left)
+    else setStops(left)
   }
   const onStop = hasTrip ? addStopHere : undefined
   const changeAvoidTolls = async (avoidTolls: boolean) => {
@@ -479,9 +503,9 @@ function App() {
   })
 
   /** Salir de donde está el coche es ponerse a conducir. */
-  const goFromHere = (here: Coordinate, to: Destination) => chooseRoute({ label: 'Ubicación actual', coordinate: here }, to, 'real')
+  const goFromHere = (here: Coordinate, to: Destination, through?: Destination[]) => chooseRoute({ label: 'Ubicación actual', coordinate: here }, to, 'real', through)
   /** Desde otra salida la ruta es para verla: con el GPS, al no estar allí, se cambiaba sola por otra desde el coche. */
-  const planRoute = (from: Destination, to: Destination) => chooseRoute(from, to, 'demo')
+  const planRoute = (from: Destination, to: Destination) => chooseRoute(from, to, 'demo', stops)
   /** Del plan a la carretera: al mismo destino, desde donde está el coche. */
   const startPlanned = () => {
     setPlanned(null)
@@ -511,6 +535,7 @@ function App() {
     setResumedNotice(false)
     setResuming(false)
     setPlanned(null)
+    setStopNotice(null)
     setStops([])
     setDestination(DEMO_DESTINATION)
     setRouteLabels({ from: 'La Línea', to: 'San Roque' })
@@ -591,7 +616,7 @@ function App() {
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
   const car = CARS[settings.car]
   const closeDialog = () => setDialog(null)
-  const stopsText = stops.length ? stops.length === 1 ? '1 parada' : `${stops.length} paradas` : undefined
+  const stopsText = stops.length && stopsInRoute ? stops.length === 1 ? '1 parada' : `${stops.length} paradas` : undefined
   const packBytes = useMemo(() => dialog === 'trip' ? estimatePackBytes(route) : 0, [dialog, route])
   const open = (name: Dialog) => () => setDialog(name)
   const alertCount = alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos`
@@ -657,8 +682,9 @@ function App() {
           <CockpitMap carId={settings.car} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM}
             dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} then={guidance.approachingTurn ? getThenInstruction(route, navigation) : null} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={shownLabels.to} stops={stopsText} onTripClick={() => setDialog('trip')} arrivalTime={arrivalTime} remainingKm={remainingKm} headingDeg={drive.telemetry.bearingDeg} />
-          {resumedNotice && chosen ? <TripNotice key="resumed" icon="route" title={`Seguimos hacia ${destination.label}`} detail="Si no oyes la voz, toca la pantalla una vez" seconds={20} action={{ label: 'Dejar el viaje', onClick: leaveTrip }} onDismiss={() => setResumedNotice(false)} />
-            : planned?.notice ? <TripNotice key="planned" icon="route" title={`Así es la ruta desde ${routeLabels.from}`} detail="Es para verla antes de ir: tú no estás allí" seconds={30} action={{ label: 'Salir de donde estoy', onClick: startPlanned }} onDismiss={() => setPlanned({ notice: false })} />
+          {stopNotice ? <TripNotice key={stopNotice.title} icon="pin" {...stopNotice} seconds={20} action={{ label: 'Ver paradas', onClick: () => { setStopNotice(null); setDialog('trip') } }} onDismiss={() => setStopNotice(null)} />
+            : resumedNotice && chosen ? <TripNotice key="resumed" icon="route" title={`Seguimos hacia ${destination.label}`} detail="Si no oyes la voz, toca la pantalla una vez" seconds={20} action={{ label: 'Dejar el viaje', onClick: leaveTrip }} onDismiss={() => setResumedNotice(false)} />
+            : planned?.notice ? <TripNotice key="planned" icon="route" title={`Así es la ruta desde ${routeLabels.from}`} detail="Es para verla antes de ir: tú no estás allí" seconds={30} action={{ label: 'Salir de donde estoy', onClick: startPlanned }} onDismiss={() => setPlanned({ ...planned, notice: false })} />
             : hasTolls && onRoute && tollsSeenFor !== destination ? <TripNotice key="tolls" icon="toll" title={settings.avoidTolls ? 'Esta ruta sigue teniendo peaje' : 'Esta ruta tiene peaje'} detail={describeTolls(pendingTolls)} seconds={25} action={settings.avoidTolls ? undefined : { label: 'Evitar peajes', onClick: () => {
               setTollsSeenFor(destination)
               // Si la ruta nueva también tiene, hay que decirlo.
@@ -683,9 +709,9 @@ function App() {
       </section>
       <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName={`${car.brand} ${car.model}`} />
       {dialog === 'resume' && unfinished && <ResumeDialog destination={unfinished} onResume={() => resumeTrip(unfinished)} onDiscard={forgetTrip} />}
-      {(dialog === 'route' || dialog === 'stop') && <RoutePlanner key={dialog} initialView={dialog === 'stop' ? 'stop' : 'go'} onStop={onStop} onListening={(listening) => { listeningRef.current = listening; if (listening) stopSpeaking() }} places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={goFromHere} onRoute={planRoute} onClose={closeDialog} />}
+      {(dialog === 'route' || dialog === 'stop') && <RoutePlanner key={dialog} initialView={dialog === 'stop' ? 'stop' : 'go'} trip={chosen ? { from: planned?.from ?? null, to: destination } : null} stops={stops} onStop={dialog === 'stop' ? addStopHere : addPlannedStop} onRemoveStop={removeStop} onListening={(listening) => { listeningRef.current = listening; if (listening) stopSpeaking() }} places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={(here, to) => goFromHere(here, to, stops)} onRoute={planRoute} onClose={closeDialog} />}
       {dialog === 'trip' && <TripDialog chosen={chosen} destination={destination} arrivalTime={arrivalTime} remainingKm={onRoute ? remainingKm : null}
-        stops={stops.map((place, index) => ({ place, distanceM: onRoute && distances[index] !== undefined ? Math.max(0, distances[index] - drive.telemetry.distanceM) : null }))} onAddStop={open('stop')} onRemoveStop={(index) => replan(stops.toSpliced(index, 1))}
+        stops={stops.map((place, index) => ({ place, distanceM: onRoute && distances[index] !== undefined ? Math.max(0, distances[index] - drive.telemetry.distanceM) : null }))} onAddStop={open('stop')} onRemoveStop={removeStop}
         tolls={shownTolls} avoidTolls={settings.avoidTolls} onAvoidTolls={changeAvoidTolls} message={message}
         pack={pack} packBytes={packBytes} onDownload={route.raw && !awaitingRoute ? () => pack.download(route, destination, stops) : undefined}
         onChooseRoute={open('route')} onLeave={driveMode === 'real' && chosen ? leaveTrip : undefined} onClose={closeDialog} />}

@@ -1,6 +1,6 @@
 import { CAR_IDS } from './cars'
 import type { ActiveTrip, ArchivedTrip, CockpitSettings, Destination, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Places, Refuel, SavedPlace, Trip, UnfinishedTrip } from './types'
-import { DEFAULT_SETTINGS, FUEL_TYPES } from './types'
+import { DEFAULT_SETTINGS, ENVIRONMENTAL_LABELS, FUEL_TYPES } from './types'
 
 export const STORAGE_KEYS = {
   settings: 'cockpit_settings',
@@ -65,10 +65,14 @@ export const SPEED_WARNING_RANGE = { min: 30, max: 200 }
 export function parseSettings(value: unknown): CockpitSettings {
   const saved = (typeof value === 'object' && value !== null ? value : {}) as Partial<CockpitSettings>
   const warning = saved.speedWarningKph
+  const labels = (typeof saved.labels === 'object' && saved.labels !== null ? saved.labels : {}) as CockpitSettings['labels']
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
     car: CAR_IDS.includes(saved.car!) ? saved.car! : DEFAULT_SETTINGS.car,
+    labels: Object.fromEntries(CAR_IDS.flatMap((id) => ENVIRONMENTAL_LABELS.includes(labels[id]!) ? [[id, labels[id]]] : [])),
+    radarAlertsEnabled: saved.radarAlertsEnabled !== false,
+    lockWhileMoving: saved.lockWhileMoving !== false,
     voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
     recordedVoice: saved.recordedVoice !== false,
     avoidTolls: saved.avoidTolls === true,

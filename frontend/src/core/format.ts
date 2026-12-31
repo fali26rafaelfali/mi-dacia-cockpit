@@ -1,5 +1,8 @@
 export const formatKm = (meters: number) => `${(meters / 1000).toLocaleString('es-ES', { maximumFractionDigits: 1 })} km`
 
+/** De un vistazo: «450 m», «1,2 km». */
+export const formatShortDistance = (meters: number) => meters >= 950 ? formatKm(meters) : `${Math.round(meters / 10) * 10} m`
+
 /** Decimales con coma, como en el resto de la app. */
 export const decimal = (value: number, digits = 1) => value.toLocaleString('es-ES', { minimumFractionDigits: digits, maximumFractionDigits: digits })
 

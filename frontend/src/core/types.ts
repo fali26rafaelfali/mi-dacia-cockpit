@@ -28,9 +28,15 @@ export interface Telemetry {
 export const FUEL_TYPES = ['g95', 'g98', 'diesel', 'dieselPlus', 'glp'] as const
 export type FuelType = (typeof FUEL_TYPES)[number]
 
+/** El distintivo ambiental de la DGT. `none`: no le corresponde ninguno. */
+export const ENVIRONMENTAL_LABELS = ['none', 'B', 'C', 'ECO', '0'] as const
+export type EnvironmentalLabel = (typeof ENVIRONMENTAL_LABELS)[number]
+
 export interface CockpitSettings {
   /** El coche que se lleva: cambia cómo se ve por fuera y por dentro. */
   car: CarId
+  /** La etiqueta de cada coche, si se ha dicho: con ella se sabe en qué zonas de bajas emisiones puede entrar. */
+  labels: Partial<Record<CarId, EnvironmentalLabel>>
   /** Combustible que usa el coche: con él se buscan los precios. */
   fuelType: FuelType
   /** Velocidad que elige el conductor para que la app le avise. No es el límite de la vía. */
@@ -47,7 +53,10 @@ export interface CockpitSettings {
   autoParking: boolean
   wakeLockEnabled: boolean
   motionEnabled: boolean
+  /** Avisar de los radares fijos y de las zonas de bajas emisiones. */
   radarAlertsEnabled: boolean
+  /** En marcha solo se puede hablar: ni menús ni ventanas. */
+  lockWhileMoving: boolean
   overspeedToleranceKmh: number
   home?: Coordinates
 }
@@ -240,6 +249,7 @@ export const DEFAULT_TELEMETRY: Telemetry = {
 
 export const DEFAULT_SETTINGS: CockpitSettings = {
   car: 'dacia',
+  labels: {},
   fuelType: 'g95',
   speedWarningKph: null,
   units: 'metric',
@@ -252,5 +262,6 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   wakeLockEnabled: true,
   motionEnabled: false,
   radarAlertsEnabled: true,
+  lockWhileMoving: true,
   overspeedToleranceKmh: 5,
 }

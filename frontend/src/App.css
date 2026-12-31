@@ -223,10 +223,24 @@
 .cockpit-lanes{display:flex;grid-column:1/-1;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .cockpit-lanes span{display:grid;place-items:center;width:38px;height:36px;border-radius:10px;background:var(--surface-2);color:var(--muted)}
 .cockpit-lanes span.is-valid{background:var(--accent);color:var(--on-accent)}
-.cockpit-eta{position:absolute;z-index:3;right:10px;bottom:10px;left:10px;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:0 clamp(14px,2.4vw,34px);height:var(--eta);padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--glass);box-shadow:var(--shadow)}
+/* Es un botón: sin el ancho puesto se encogería. */
+.cockpit-eta{position:absolute;z-index:3;right:10px;bottom:10px;left:10px;width:calc(100% - 20px);color:var(--text);text-align:left;display:grid;grid-template-columns:auto auto minmax(0,1fr) auto;align-items:center;gap:0 clamp(14px,2.4vw,34px);height:var(--eta);padding:0 18px;border:1px solid var(--line);border-radius:18px;background:var(--glass);box-shadow:var(--shadow)}
 .cockpit-eta>span{display:grid;gap:1px;min-width:0}
-.cockpit-eta small{color:var(--muted);font-size:12px}
+.cockpit-eta small{overflow:hidden;color:var(--muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
+.cockpit-eta small b{color:var(--accent-text);font-weight:600}
 .cockpit-eta strong{overflow:hidden;font-size:17px;font-weight:700;line-height:1.2;text-overflow:ellipsis;white-space:nowrap}
+.cockpit-eta:active{background:var(--surface-2)}
+
+/* Avisos del viaje, encima de la fila de la calle. Los botones del mapa se apartan. */
+.cockpit-notice{position:absolute;z-index:4;right:10px;bottom:calc(var(--eta) + 62px);left:10px;display:flex;align-items:center;gap:10px;min-height:64px;padding:8px 8px 8px 14px;border:1px solid var(--line-strong);border-radius:18px;background:var(--surface);box-shadow:var(--shadow);animation:cockpit-dialog-in .16s ease-out}
+.cockpit-notice>.cockpit-icon{flex:none;color:var(--accent-text)}
+.cockpit-notice p{display:grid;flex:1;gap:2px;min-width:0;margin:0}
+.cockpit-notice strong{font-size:16px;font-weight:700;line-height:1.2;overflow-wrap:anywhere}
+.cockpit-notice small{color:var(--muted);font-size:13px;line-height:1.3}
+.cockpit-notice .cockpit-button{flex:none;width:auto;min-height:48px}
+.cockpit-notice .cockpit-icon-button{width:48px;height:48px}
+.cockpit-center-stage:has(.cockpit-notice) .cockpit-map-actions{bottom:calc(var(--eta) + 138px)}
+.cockpit-main--inside .cockpit-notice{right:auto;bottom:70px;max-width:min(560px,calc(100% - 20px))}
 
 /* El coche sobre el mapa. */
 .cockpit-vehicle-pin{position:relative;display:flex;flex-direction:column;align-items:center;width:44px;height:58px;filter:drop-shadow(0 6px 7px #000b);pointer-events:none}
@@ -403,6 +417,17 @@
 .cockpit-field input,.cockpit-select select{width:100%;min-width:0;height:50px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
 .cockpit-field input::placeholder{color:var(--muted);font-weight:500;opacity:.75}
 .cockpit-field input:focus,.cockpit-select select:focus{border-color:var(--accent-graphic);box-shadow:0 0 0 1px var(--accent-graphic)}
+/* Un mensaje tal como se va a mandar. */
+.cockpit-dialog p.cockpit-quote{padding:12px 14px;border-radius:14px 14px 14px 4px;background:var(--surface-2);font-size:15px;line-height:1.4}
+/* Resumen del mes, encima de los viajes. */
+.cockpit-month{display:grid;gap:10px;padding:12px 14px;border-radius:16px;background:var(--surface-2)}
+.cockpit-month header{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.cockpit-month h3{margin:0;font-size:16px;font-weight:700}
+.cockpit-month .cockpit-icon-button{background:var(--surface)}
+.cockpit-month__back .cockpit-icon{transform:rotate(180deg)}
+.cockpit-month dl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin:0}
+.cockpit-month dt,.cockpit-month dd+dd{color:var(--muted);font-size:13px;font-weight:500;line-height:1.35}
+.cockpit-month dd{margin:0;font-size:20px;font-weight:700;line-height:1.3}
 .cockpit-form-actions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .cockpit-filters{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 10px}
 .cockpit-filters .cockpit-segmented button{min-width:0;padding:0 8px;overflow:hidden;text-overflow:ellipsis}
@@ -428,6 +453,10 @@
 
 /* Destinos: botones grandes para acertar en marcha. */
 .cockpit-dialog form.cockpit-place-search{grid-template-columns:minmax(0,1fr) auto;gap:6px 10px}
+.cockpit-dialog form.cockpit-place-search:has(.cockpit-mic){grid-template-columns:minmax(0,1fr) auto auto}
+.cockpit-mic.cockpit-icon-button{width:56px;height:52px;color:var(--accent-text)}
+.cockpit-mic.is-listening{border-color:transparent;background:var(--accent);color:var(--on-accent);animation:cockpit-listening 1.2s ease-in-out infinite alternate}
+@keyframes cockpit-listening{to{box-shadow:0 0 0 7px var(--accent-soft)}}
 .cockpit-place-search label{grid-column:1/-1;color:var(--muted);font-size:13px;font-weight:600}
 .cockpit-place-search input{width:100%;min-width:0;height:52px;padding:0 14px;border:1px solid var(--line-strong);border-radius:14px;outline:0;background:var(--surface-2);color:var(--text);font-family:inherit;font-size:16px;font-weight:600}
 .cockpit-place-search input::placeholder{color:var(--muted);font-weight:500;text-overflow:ellipsis}
@@ -565,6 +594,9 @@
   .cockpit-eta{gap:0 12px;padding:0 12px}
   .cockpit-eta strong{font-size:15px}
   .cockpit-eta>span:last-child{display:none}
+  .cockpit-notice{gap:8px;padding-left:10px}
+  .cockpit-notice>.cockpit-icon{display:none}
+  .cockpit-month dl{grid-template-columns:minmax(0,1fr)}
   .cockpit-turn{gap:0 10px}
   .cockpit-turn__arrow{width:48px;height:48px}
   .cockpit-turn h2{font-size:16px}

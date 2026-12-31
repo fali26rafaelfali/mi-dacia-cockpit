@@ -1,0 +1,335 @@
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import App from './App'
+import { FALLBACK_ROUTE } from './features/demo/constants'
+import { distanceBetween } from './features/map/route'
+import type { RainAhead } from './features/map/routeWeather'
+import type { Coordinate } from './features/map/types'
+
+/** El viaje en curso: paradas, peajes, seguir solo, aparcar solo y hablar con la app. */
+
+let rainAhead: (rain: RainAhead | null) => void
+let altitudeIs: (metres: number | null) => void
+vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ onRainAhead, onAltitude }: { onRainAhead: typeof rainAhead; onAltitude: typeof altitudeIs }) => { rainAhead = onRainAhead; altitudeIs = onAltitude; return null } }))
+
+const HERE: Coordinate = [-5.40, 36.23]
+const TALLER = { label: 'Taller', address: 'Calle Inventada 5', coordinate: [-5.30, 36.23] as Coordinate }
+const BAR = { label: 'Bar Inventado', coordinate: [-5.35, 36.23] as Coordinate }
+
+let watchers: Map<number, PositionCallback>
+let asking: PositionCallback[]
+let spoken: string[]
+/** Los sitios por los que se ha pedido pasar cada vez, y si era evitando peajes. */
+let routes: { places: Coordinate[]; free: boolean }[]
+/** Lo que contesta el servicio de peajes. */
+let tolled: 'yes' | 'no' | 'down'
+
+const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const sendFix = ([longitude, latitude]: Coordinate, speed = 15) => act(async () => {
+  const position = { coords: { longitude, latitude, accuracy: 8, speed, heading: null, altitude: 10 }, timestamp: Date.now() }
+  watchers.forEach((watcher) => watcher(position as GeolocationPosition))
+})
+/** Por la recta que une dos sitios, un segundo por paso. */
+const drive = async (from: Coordinate, to: Coordinate, steps: number, speed = 15) => {
+  for (let step = 1; step <= steps; step += 1) {
+    await sendFix([from[0] + (to[0] - from[0]) * step / steps, from[1] + (to[1] - from[1]) * step / steps], speed)
+    await wait(1_000)
+  }
+}
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const dialogText = () => screen.getByRole('dialog').textContent
+const notice = () => document.querySelector('.cockpit-notice')?.textContent ?? null
+const saved = (key: string) => JSON.parse(localStorage.getItem(key) ?? 'null')
+const isReal = () => screen.getByRole('button', { name: 'REAL GPS' }).getAttribute('aria-pressed') === 'true'
+const eta = () => document.querySelector<HTMLButtonElement>('.cockpit-eta')!
+const leaveHalfway = (minutesAgo: number, stops: object[] = []) => localStorage.setItem('cockpit_active_destination', JSON.stringify({ ...TALLER, stops, at: Date.now() - minutesAgo * 60_000 }))
+/** Conduciendo hacia el taller, con la ruta puesta. */
+const goToTaller = async () => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ ...TALLER, at: 2 }, { ...BAR, at: 1 }] }))
+  render(<App />)
+  await wait(100)
+  press('Ruta')
+  press(/^Taller/)
+  await act(async () => { asking.at(-1)!({ coords: { longitude: HERE[0], latitude: HERE[1], accuracy: 8 }, timestamp: Date.now() } as GeolocationPosition) })
+  await wait(100)
+  await sendFix(HERE)
+}
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  localStorage.clear()
+  watchers = new Map()
+  asking = []
+  spoken = []
+  routes = []
+  tolled = 'no'
+  let nextId = 0
+  vi.stubGlobal('navigator', Object.assign(Object.create(window.navigator), {
+    geolocation: {
+      watchPosition: (success: PositionCallback) => { nextId += 1; watchers.set(nextId, success); return nextId },
+      clearWatch: (id: number) => { watchers.delete(id) },
+      getCurrentPosition: (ok: PositionCallback) => { asking.push(ok) },
+    },
+  }))
+  vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; constructor(text: string) { this.text = text } })
+  vi.stubGlobal('speechSynthesis', { speak: ({ text }: { text: string }) => { spoken.push(text) }, cancel: () => undefined, getVoices: () => [] })
+  vi.stubGlobal('fetch', vi.fn(async (input: string) => {
+    const url = String(input)
+    if (url.includes('trace_attributes')) {
+      if (tolled === 'down') return new Response('', { status: 503 })
+      return Response.json({ edges: [{ length: 1 }, { length: 6, toll: tolled === 'yes', names: ['AP-7'] }, { length: 1 }] })
+    }
+    const free = url.includes('/route?json=')
+    if (!free && !url.includes('router.project-osrm.org')) throw new TypeError('sin red')
+    const places: Coordinate[] = free
+      ? JSON.parse(new URL(url).searchParams.get('json')!).locations.map(({ lon, lat }: { lon: number; lat: number }) => [lon, lat])
+      : url.split('/driving/')[1].split('?')[0].split(';').map((pair) => pair.split(',').map(Number))
+    routes.push({ places, free: free && url.includes('use_tolls') })
+    return Response.json({ code: 'Ok', routes: [{ geometry: { coordinates: places }, legs: places.slice(1).map((end, index) => ({ steps: [
+      { distance: distanceBetween(places[index], end), duration: 600, name: 'Calle Real', maneuver: { type: 'depart', location: places[index] } },
+      { distance: 0, duration: 0, name: '', maneuver: { type: 'arrive', location: end } },
+    ] })) }] })
+  }))
+})
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+  vi.useRealTimers()
+})
+
+test('una parada se añade sin perder el destino, y al pasar por ella se quita sola', async () => {
+  await goToTaller()
+  expect(routes.at(-1)!.places).toEqual([HERE, TALLER.coordinate])
+  fireEvent.click(eta())
+  press('Añadir parada')
+  fireEvent.change(screen.getByLabelText('Buscar dónde parar'), { target: { value: 'Bar' } })
+  press(/^Bar Inventado/)
+  await wait(100)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate, TALLER.coordinate])
+  expect(eta().textContent).toContain('Destino · 1 paradaTaller')
+  expect(saved('cockpit_active_destination')).toMatchObject({ label: 'Taller', stops: [BAR] })
+  // Ir a una parada no es elegir otro destino.
+  expect(saved('cockpit_places').recent.map(({ label }: { label: string }) => label)).toEqual(['Taller', 'Bar Inventado'])
+
+  fireEvent.click(eta())
+  expect(dialogText()).toContain('Bar InventadoParada en 4,5 km')
+  expect(dialogText()).toContain('TallerFaltan 9,0 km')
+  press('Cerrar')
+
+  // A mitad de camino todavía falta; pasada la parada, ya no. No se vuelve a pedir la ruta.
+  const asked = routes.length
+  await drive(HERE, [-5.36, 36.23], 10)
+  expect(eta().textContent).toContain('1 parada')
+  await drive([-5.36, 36.23], [-5.34, 36.23], 10)
+  expect(eta().textContent).not.toContain('parada')
+  expect(saved('cockpit_active_destination').stops).toEqual([])
+  expect(routes).toHaveLength(asked)
+})
+
+test('si se quita una parada, o ya es el destino, se dice y se recalcula', async () => {
+  await goToTaller()
+  fireEvent.click(eta())
+  press('Añadir parada')
+  const search = (value: string) => fireEvent.change(screen.getByLabelText('Buscar dónde parar'), { target: { value } })
+  search('Taller')
+  press(/^Taller/)
+  await wait(100)
+  expect(screen.getByRole('alert').textContent).toContain('ya es tu destino')
+  search('')
+  press('Tarifa')
+  await wait(100)
+  expect(eta().textContent).toContain('1 parada')
+  fireEvent.click(eta())
+  press('Quitar la parada Tarifa')
+  await wait(100)
+  expect(dialogText()).not.toContain('Tarifa')
+  expect(routes.at(-1)!.places).toEqual([HERE, TALLER.coordinate])
+})
+
+test('si la app se cerró hace un momento sigue sola, con sus paradas', async () => {
+  leaveHalfway(3, [BAR])
+  render(<App />)
+  await wait(100)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(isReal()).toBe(true)
+  expect(notice()).toContain('Seguimos hacia Taller')
+  // La de la demo no hace falta para nada.
+  expect(routes).toEqual([])
+  await sendFix(HERE)
+  await wait(1_500)
+  expect(routes).toEqual([{ places: [HERE, BAR.coordinate, TALLER.coordinate], free: false }])
+  expect(eta().textContent).toContain('Destino · 1 paradaTaller')
+  // El aviso se va solo.
+  await wait(20_000)
+  expect(notice()).toBeNull()
+})
+
+test('dejar el viaje retomado vuelve a la demo y lo olvida', async () => {
+  leaveHalfway(3)
+  render(<App />)
+  await wait(100)
+  await sendFix(HERE)
+  await wait(1_500)
+  press('Dejar el viaje')
+  await wait(100)
+  expect(isReal()).toBe(false)
+  expect(saved('cockpit_active_destination')).toBeNull()
+  expect(screen.getAllByText('La Línea → San Roque').length).toBeGreaterThan(0)
+  expect(routes.at(-1)!.places[0][0]).toBeCloseTo(FALLBACK_ROUTE[0][0], 1)
+})
+
+test('avisa de los peajes una vez, y al evitarlos pide otra ruta y lo recuerda', async () => {
+  tolled = 'yes'
+  await goToTaller()
+  await wait(3_000)
+  await sendFix([-5.399, 36.23])
+  await wait(1_000)
+  expect(notice()).toContain('Esta ruta tiene peaje')
+  expect(notice()).toMatch(/\d km de peaje \(AP-7\)/)
+  // Se dice cuando hace un rato que no se ha dicho ningún giro, y solo una vez.
+  await drive([-5.399, 36.23], [-5.395, 36.23], 20)
+  expect(spoken.filter((text) => text === 'Esta ruta tiene peajes')).toHaveLength(1)
+  tolled = 'no'
+  press('Evitar peajes')
+  await wait(100)
+  await wait(3_000)
+  expect(routes.at(-1)).toMatchObject({ free: true, places: [expect.anything(), TALLER.coordinate] })
+  expect(notice()).toBeNull()
+  expect(saved('cockpit_settings').avoidTolls).toBe(true)
+  fireEvent.click(eta())
+  expect(dialogText()).toContain('Lo que queda de ruta no tiene peajes')
+  // Al quitarlo vuelve al servicio de siempre.
+  fireEvent.click(screen.getByRole('switch', { name: /Evitar peajes/ }))
+  await wait(100)
+  expect(routes.at(-1)!.free).toBe(false)
+})
+
+test('si no se puede saber si hay peajes lo dice, y no que no los haya', async () => {
+  tolled = 'down'
+  await goToTaller()
+  await wait(3_000)
+  expect(notice()).toBeNull()
+  fireEvent.click(eta())
+  expect(dialogText()).toContain('No se ha podido comprobar si esta ruta tiene peajes')
+})
+
+test('al llegar y parar se guarda solo dónde queda el coche', async () => {
+  await goToTaller()
+  await drive(HERE, [-5.3004, 36.23], 20)
+  expect(saved('cockpit_parking')).toBeNull()
+  // El coche se para y el GPS deja de dar datos.
+  await sendFix([-5.3003, 36.23], 0)
+  await wait(30_000)
+  expect(notice()).toContain('Aparcamiento guardado')
+  expect(saved('cockpit_parking')).toMatchObject({ automatic: true, location: { longitude: -5.3003, latitude: 36.23 } })
+  press('Aparcar')
+  expect(dialogText()).toContain('Guardado solo al llegar')
+})
+
+test('con el ajuste quitado no se guarda el aparcamiento', async () => {
+  localStorage.setItem('cockpit_settings', JSON.stringify({ autoParking: false }))
+  await goToTaller()
+  await drive(HERE, [-5.3004, 36.23], 20)
+  await sendFix([-5.3003, 36.23], 0)
+  await wait(60_000)
+  expect(saved('cockpit_parking')).toBeNull()
+})
+
+test('la hora de llegada se manda por WhatsApp solo con lo que se sabe', async () => {
+  render(<App />)
+  await wait(100)
+  fireEvent.click(eta())
+  expect(screen.queryByRole('link', { name: /WhatsApp/ })).toBeNull()
+  cleanup()
+  await goToTaller()
+  await wait(100)
+  fireEvent.click(eta())
+  const link = screen.getByRole('link', { name: 'Mandar por WhatsApp' }) as HTMLAnchorElement
+  const text = new URL(link.href).searchParams.get('text')!
+  expect(link.href).toMatch(/^https:\/\/wa\.me\/\?text=/)
+  expect(text).toMatch(/Taller/)
+  expect(text).toMatch(/\d\d:\d\d/)
+  expect(dialogText()).toContain(text)
+  // Ni la dirección ni dónde está ahora.
+  expect(text).not.toMatch(/Inventada|36[.,]2|5[.,]4/)
+})
+
+test('dice dónde va a llover una vez, no cada vez que cambia', async () => {
+  await goToTaller()
+  await wait(13_000)
+  const rains = () => spoken.filter((text) => text.startsWith('Puede llover'))
+  act(() => rainAhead({ distanceM: 40_000, snow: false }))
+  expect(rains()).toEqual([])
+  act(() => rainAhead({ distanceM: 5_200, snow: false }))
+  expect(rains()).toEqual(['Puede llover en unos 5 kilómetros'])
+  act(() => rainAhead({ distanceM: 3_000, snow: false }))
+  expect(rains()).toHaveLength(1)
+})
+
+test('el destino se dice de viva voz', async () => {
+  let microphone: { onresult: (event: object) => void; onend: () => void }
+  vi.stubGlobal('SpeechRecognition', class { onresult = () => undefined; onend = () => undefined; start() { microphone = this }; stop() { /* nada */ }; abort() { /* nada */ } })
+  const say = async (transcript: string) => {
+    press('Decirlo de viva voz')
+    expect(dialogText()).toContain('Escuchando')
+    act(() => microphone.onresult({ results: [Object.assign([{ transcript }], { isFinal: true })] }))
+    await act(async () => { microphone.onend() })
+  }
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: { label: 'Calle Inventada 7', coordinate: [-5.30, 36.30], at: 1 }, work: null, recent: [] }))
+  render(<App />)
+  await wait(100)
+  press('Ruta')
+  expect(dialogText()).toContain('suele mandar la voz a Google')
+  await say('llévame al trabajo')
+  expect(screen.getByRole('alert').textContent).toContain('no has puesto la dirección de Trabajo')
+  await say('llévame a casa')
+  await act(async () => { asking.at(-1)!({ coords: { longitude: HERE[0], latitude: HERE[1], accuracy: 8 }, timestamp: Date.now() } as GeolocationPosition) })
+  await wait(100)
+  expect(routes.at(-1)!.places).toEqual([HERE, [-5.30, 36.30]])
+  expect(isReal()).toBe(true)
+})
+
+test('sin OBD la pantalla enseña lo que sí se sabe', async () => {
+  await goToTaller()
+  await drive(HERE, [-5.39, 36.23], 60)
+  expect(screen.getByLabelText(/^Para llegar: \d+ min$/)).toBeTruthy()
+  expect(screen.queryByLabelText(/^Motor/)).toBeNull()
+  const tile = (label: string) => screen.getByText(label, { selector: '.cockpit-status-grid span' }).nextElementSibling!.textContent
+  // La del GPS se mide desde otro sitio: vale la del terreno, y si no se sabe no se inventa.
+  expect(tile('Altitud')).toContain('–')
+  act(() => altitudeIs(23))
+  expect(tile('Altitud')).toBe('23 m')
+  expect(tile('Duración')).toMatch(/^\d+ min$/)
+  expect(tile('Media')).toMatch(/^\d+ km\/h$/)
+  expect(screen.getByRole('progressbar', { name: 'Recorrido hecho' }).getAttribute('aria-valuenow')).toBe('10')
+  expect(screen.queryByText('Autonomía')).toBeNull()
+})
+
+test('el historial empieza por el resumen del mes', async () => {
+  vi.setSystemTime(new Date(2026, 11, 20, 12))
+  const at = (day: number, month = 11) => new Date(2026, month, day, 10).getTime()
+  const track = [[36_230_000, -5_400_000, 0, 100, 100, 1]]
+  localStorage.setItem('cockpit_trip_history', JSON.stringify([
+    { startedAt: at(5), endedAt: at(5) + 3_600_000, tripM: 100_000, elapsedS: 3_600, maxSpeedKph: 100, track },
+    { startedAt: at(20, 10), endedAt: at(20, 10) + 3_600_000, tripM: 50_000, elapsedS: 1_800, maxSpeedKph: 100, track },
+  ]))
+  localStorage.setItem('cockpit_refuels', JSON.stringify([
+    { id: 'a', date: at(1), liters: 30, totalPrice: 45, pricePerLiter: 1.5, odometerKm: 45_000, fullTank: true },
+    { id: 'b', date: at(10), liters: 30, totalPrice: 45, pricePerLiter: 1.5, odometerKm: 45_500, fullTank: true },
+  ]))
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByLabelText('Abrir menú'))
+  press(/Historial de viajes/)
+  const month = () => screen.getByRole('region', { name: 'Resumen del mes' }).textContent
+  expect(month()).toContain('Diciembre de 2026')
+  expect(month()).toContain('100 km')
+  expect(month()).toContain('90,00 €')
+  // 30 litros en 500 km son 6 l/100 km: a 1,50 € el litro, 9 céntimos cada kilómetro.
+  expect(month()).toContain('9,0 cts')
+  press('Mes anterior')
+  expect(month()).toContain('Noviembre de 2026')
+  expect(month()).toContain('50')
+})

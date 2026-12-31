@@ -145,7 +145,7 @@ test('sin OBD el cuentavueltas no enseña un cero inventado', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
   await sendFix(...FALLBACK_ROUTE[0] as [number, number])
   expect(screen.getByLabelText('Velocidad: 54 km/h')).toBeTruthy()
-  expect(screen.getByLabelText('Motor: sin datos')).toBeTruthy()
+  expect(screen.queryByLabelText(/^Motor/)).toBeNull()
 })
 
 test('el tema automático sigue al de la tablet', async () => {
@@ -447,13 +447,13 @@ const captureSpeech = () => {
 const write = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const dialogText = () => screen.getByRole('dialog').textContent
 
-test('el menú tiene 14 opciones y ninguna es solo un aviso', async () => {
+test('el menú tiene 15 opciones y ninguna es solo un aviso', async () => {
   render(<App />)
   await wait(100)
   const items = () => [...document.querySelectorAll<HTMLButtonElement>('.cockpit-side-menu__item')]
   fireEvent.click(screen.getByLabelText('Abrir menú'))
   const names = items().map((item) => item.querySelector('strong')!.textContent!)
-  expect(names).toHaveLength(14)
+  expect(names).toHaveLength(15)
   const immediate = ['Tema', 'Pantalla completa', 'Modo HUD']
   for (const [index, name] of names.entries()) {
     if (immediate.includes(name)) continue

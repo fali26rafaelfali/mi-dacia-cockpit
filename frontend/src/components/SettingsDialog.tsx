@@ -9,9 +9,11 @@ import { Icon } from './Icon'
 const DEFAULT_WARNING_KPH = 120
 const STEP_KPH = 5
 
-export function SettingsDialog({ settings, onChange, voiceSupported, recordedVoice, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
+export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupported, recordedVoice, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
   settings: CockpitSettings
   onChange: (patch: Partial<CockpitSettings>) => void
+  /** También cambia la ruta que se esté siguiendo. */
+  onAvoidTolls: (avoid: boolean) => void
   voiceSupported: boolean
   /** Null si no hay voz grabada: entonces solo puede hablar la de la tablet. */
   recordedVoice: RecordedVoice | null
@@ -25,7 +27,7 @@ export function SettingsDialog({ settings, onChange, voiceSupported, recordedVoi
   const changeSpeed = (step: number) => onChange({ speedWarningKph: Math.min(SPEED_WARNING_RANGE.max, Math.max(SPEED_WARNING_RANGE.min, (speedWarningKph ?? DEFAULT_WARNING_KPH) + step)) })
   return (
     <DialogFrame title="Ajustes" eyebrow="Se guardan en esta tablet" icon="sliders" closeLabel="Cerrar" onClose={onClose}>
-      <Switch label="Voz" detail={voiceSupported ? 'Giros, localidades y aviso de velocidad' : 'Este navegador no tiene voz'} checked={voiceEnabled} onChange={(checked) => onChange({ voiceEnabled: checked })} />
+      <Switch label="Voz" detail={voiceSupported ? 'Giros, localidades, lluvia y avisos' : 'Este navegador no tiene voz'} checked={voiceEnabled} onChange={(checked) => onChange({ voiceEnabled: checked })} />
       {voiceEnabled && recordedVoice && <>
         <Switch label="Voz natural" detail={settings.recordedVoice ? 'Grabada: no dice los nombres de las calles' : 'Habla la de la tablet, que sí dice las calles'} checked={settings.recordedVoice} onChange={(checked) => onChange({ recordedVoice: checked })} />
         {settings.recordedVoice && recordedVoice.credit && <p className="cockpit-dialog__note">{recordedVoice.credit}</p>}
@@ -43,6 +45,8 @@ export function SettingsDialog({ settings, onChange, voiceSupported, recordedVoi
       <label className="cockpit-select cockpit-select--row"><span>Combustible del coche</span>
         <select value={fuelType} onChange={(event) => onChange({ fuelType: event.target.value as CockpitSettings['fuelType'] })}>{FUEL_TYPES.map((type) => <option key={type} value={type}>{FUELS[type].label}</option>)}</select>
       </label>
+      <Switch label="Evitar peajes" detail="Las rutas van por carreteras gratis si se puede" checked={settings.avoidTolls} onChange={onAvoidTolls} />
+      <Switch label="Guardar dónde aparco" detail="Se apunta solo al llegar al destino con REAL GPS" checked={settings.autoParking} onChange={(checked) => onChange({ autoParking: checked })} />
       <Switch label="Pantalla siempre encendida" detail={wakeLabel} checked={wakeWanted} onChange={onToggleWake} />
     </DialogFrame>
   )

@@ -39,6 +39,24 @@ export interface VehicleStatusProps {
   onBackupClick?: () => void
   coolantC?: number
   tripKm?: number
+  /** Sin OBD el panel cuenta el viaje, que es lo que se sabe. */
+  journey?: Journey
+}
+
+export interface Journey {
+  destination: string
+  /** null mientras no se sabe. */
+  remainingKm: number | null
+  /** De 0 a 1. */
+  progress: number
+  elapsedS: number
+  averageKmh: number
+  altitudeM: number | null
+}
+
+const shortDuration = (seconds: number) => {
+  const minutes = Math.floor(seconds / 60)
+  return minutes < 60 ? { value: String(minutes), unit: 'min' } : { value: `${Math.floor(minutes / 60)}:${String(minutes % 60).padStart(2, '0')}`, unit: 'h' }
 }
 
 export function VehicleStatus({
@@ -53,14 +71,16 @@ export function VehicleStatus({
   onBackupClick,
   coolantC,
   tripKm = 0,
+  journey,
 }: VehicleStatusProps) {
+  const journeyOnly = dataMode === 'gps' && journey !== undefined
   const engineAvailable = dataMode !== 'gps'
   const fuel = engineAvailable && fuelPercent !== undefined ? Math.min(Math.max(fuelPercent, 0), 100) : undefined
   const show = (number: number | undefined, decimals = 0) => engineAvailable && number !== undefined ? decimal(number, decimals) : NO_DATA
   return (
     <section className="cockpit-card cockpit-vehicle-status" aria-labelledby="vehicle-status-title">
       <div className="cockpit-card__heading">
-        <h2 id="vehicle-status-title">Estado del coche</h2>
+        <h2 id="vehicle-status-title">{journeyOnly ? 'Tu viaje' : 'Estado del coche'}</h2>
         <span className={alerts.length ? 'cockpit-badge cockpit-badge--warning' : 'cockpit-badge cockpit-badge--ok'}>
           {alerts.length ? alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD real' : engineAvailable ? 'Todo correcto' : 'GPS real'}
         </span>
@@ -72,6 +92,23 @@ export function VehicleStatus({
         <Icon name="backup" size={18} /><span><strong>Copia de seguridad</strong> {backupDays} días de datos sin guardar</span><Icon name="chevron" size={16} />
       </button>}
       <Car3D />
+      {journeyOnly ? <>
+        <div className="cockpit-fuel">
+          <div className="cockpit-fuel__meta">
+            <span><Icon name="flag" size={18} />Recorrido</span><strong>{journey.remainingKm === null ? NO_DATA : `${Math.round(journey.progress * 100)} %`}</strong>
+          </div>
+          <div className="cockpit-bar" role="progressbar" aria-label="Recorrido hecho" aria-valuenow={journey.remainingKm === null ? 0 : Math.round(journey.progress * 100)} aria-valuemin={0} aria-valuemax={100}>
+            <b style={{ width: `${journey.remainingKm === null ? 0 : journey.progress * 100}%` }} />
+          </div>
+          <p>{journey.remainingKm === null ? 'Buscando el camino' : <><strong>{decimal(journey.remainingKm)} km</strong> hasta</>} {journey.remainingKm === null ? `hacia ${journey.destination}` : journey.destination}</p>
+        </div>
+        <div className="cockpit-tiles cockpit-status-grid">
+          <Tile icon="road" label="Viaje" value={decimal(tripKm)} unit="km" />
+          <Tile icon="clock" label="Duración" {...shortDuration(journey.elapsedS)} />
+          <Tile icon="gauge" label="Media" value={journey.averageKmh > 0 ? String(Math.round(journey.averageKmh)) : NO_DATA} unit="km/h" />
+          <Tile icon="mountain" label="Altitud" value={journey.altitudeM === null ? NO_DATA : String(Math.round(journey.altitudeM))} unit="m" />
+        </div>
+      </> : <>
       <div className={fuel !== undefined && fuel < 15 ? 'cockpit-fuel cockpit-fuel--low' : 'cockpit-fuel'}>
         <div className="cockpit-fuel__meta">
           <span><Icon name="fuel" size={18} />Combustible</span><strong>{fuel === undefined ? NO_DATA : `${Math.round(fuel)} %`}</strong>
@@ -87,6 +124,7 @@ export function VehicleStatus({
         <Tile icon="battery" label="Batería" value={show(batteryVoltage, 1)} unit="V" />
         <Tile icon="tire" label="Neumáticos" value={dataMode === 'demo' ? decimal(Math.min(...tirePressureBar)) : NO_DATA} unit="bar" />
       </div>
+      </>}
     </section>
   )
 }
@@ -101,11 +139,15 @@ export interface DriveHudProps {
   /** El giro que viene justo después de este. */
   then?: ThenInstruction | null
   destination: string
+  /** «1 parada», si las hay antes de llegar. */
+  stops?: string
   arrivalTime: string
   /** null mientras no se sabe. */
   remainingKm: number | null
   headingDeg: number
   lanes?: RouteLane[]
+  /** Al tocar la barra de llegada. */
+  onTripClick?: () => void
 }
 
 const laneIcon = (indications: string[]): IconName => {
@@ -119,7 +161,7 @@ const laneIcon = (indications: string[]): IconName => {
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
 const compassPoint = (degrees: number) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8]
 
-export function DriveHud({ notice, instruction, distanceLabel, arrow, then, destination, arrivalTime, remainingKm, headingDeg, lanes = [] }: DriveHudProps) {
+export function DriveHud({ notice, instruction, distanceLabel, arrow, then, destination, stops, arrivalTime, remainingKm, headingDeg, lanes = [], onTripClick }: DriveHudProps) {
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
       <div className={notice ? 'cockpit-turn cockpit-turn--notice' : 'cockpit-turn'}>
@@ -130,12 +172,12 @@ export function DriveHud({ notice, instruction, distanceLabel, arrow, then, dest
         </div>}
         {!notice && then && <p className="cockpit-turn__then"><span>Luego</span><Icon name={ARROW_ICONS[then.arrow] ?? 'straight'} size={22} /><strong>{then.text}</strong><span>a {then.distance}</span></p>}
       </div>
-      <div className="cockpit-eta">
+      <button type="button" className="cockpit-eta" title="Paradas, peajes y hora de llegada" onClick={onTripClick}>
         <span><small>Llegada</small><strong>{arrivalTime}</strong></span>
         <span><small>Restantes</small><strong>{remainingKm === null ? NO_DATA : `${decimal(remainingKm)} km`}</strong></span>
-        <span><small>Destino</small><strong>{destination}</strong></span>
+        <span><small>Destino{stops && <b> · {stops}</b>}</small><strong>{destination}</strong></span>
         <span><small>Rumbo</small><strong>{compassPoint(headingDeg)} {Math.round(headingDeg)}°</strong></span>
-      </div>
+      </button>
     </section>
   )
 }

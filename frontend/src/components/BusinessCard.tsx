@@ -43,13 +43,15 @@ function Details({ details }: { details: BusinessDetails | 'loading' | 'failed' 
 }
 
 /** Lo que se sabe del negocio que se ha tocado en el mapa. */
-export function BusinessCard({ business, from, lastKnown, onGo, onClose }: {
+export function BusinessCard({ business, from, lastKnown, onGo, onStop, onClose }: {
   business: Business
   /** Dónde está el coche; sin saberlo no se da distancia. */
   from: Coordinate | null
   lastKnown: KnownPosition | null
   /** El mismo camino que al elegir destino en la ventana de rutas. */
   onGo: (here: Coordinate, to: Destination) => Promise<void>
+  /** Pasar por aquí sin perder el destino. Solo si hay un viaje al que añadir la parada. */
+  onStop?: (place: Destination) => Promise<void>
   onClose: () => void
 }) {
   const titleId = useId()
@@ -99,8 +101,20 @@ export function BusinessCard({ business, from, lastKnown, onGo, onClose }: {
     return () => window.removeEventListener('keydown', press)
   }, [])
 
+  const to: Destination = { label: name, address: name === kind.label ? undefined : kind.label, coordinate }
+  const stop = async () => {
+    setError('')
+    setBusy('Añadiendo la parada…')
+    try {
+      await onStop!(to)
+      if (openRef.current) onClose()
+    } catch (reason) {
+      if (!openRef.current) return
+      setError(routeProblem(reason, to))
+      setBusy('')
+    }
+  }
   const go = async () => {
-    const to: Destination = { label: name, address: name === kind.label ? undefined : kind.label, coordinate }
     setError('')
     setBusy('Buscando tu posición…')
     try {
@@ -130,7 +144,12 @@ export function BusinessCard({ business, from, lastKnown, onGo, onClose }: {
       </header>
       <div className="cockpit-business__details" role="status"><Details details={details} /></div>
       {error && <p className="cockpit-business__error" role="alert">{error}</p>}
-      <button type="button" className="cockpit-button" disabled={busy !== ''} onClick={() => { void go() }}><Icon name="route" size={20} />{busy || 'Cómo llegar'}</button>
+      {onStop && !busy
+        ? <div className="cockpit-form-actions">
+          <button type="button" className="cockpit-button" onClick={() => { void stop() }}><Icon name="plus" size={20} />Parar aquí</button>
+          <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => { void go() }}><Icon name="route" size={20} />Cómo llegar</button>
+        </div>
+        : <button type="button" className="cockpit-button" disabled={busy !== ''} onClick={() => { void go() }}><Icon name="route" size={20} />{busy || 'Cómo llegar'}</button>}
     </section>
   )
 }

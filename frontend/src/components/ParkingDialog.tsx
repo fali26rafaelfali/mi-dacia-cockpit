@@ -45,7 +45,7 @@ export function ParkingDialog({ lastKnown, onClose }: { lastKnown: KnownPosition
     <DialogFrame title="¿Dónde aparqué?" icon="parking" onClose={onClose}>
         {parking ? <>
           <p>
-            Guardado el {formatDate(parking.parkedAt)}.{' '}
+            {parking.automatic ? 'Guardado solo al llegar, el' : 'Guardado el'} {formatDate(parking.parkedAt)}.{' '}
             {parking.location.accuracy === undefined
               ? 'Es de una versión anterior de la app y puede no ser la posición real del coche.'
               : `Precisión: ±${Math.round(parking.location.accuracy)} m.`}

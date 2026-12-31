@@ -8,6 +8,8 @@ import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../feat
 import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
 import { missingNumber, searchPlaces } from '../features/places/search'
 import { canSuggest, fitsQuery, SUGGEST_AFTER_MS, suggestPlaces } from '../features/places/suggest'
+import { spokenDestination } from '../features/voice/dictation'
+import { useDictation } from '../hooks/useDictation'
 import { DialogFrame } from './DialogFrame'
 import { Icon, type IconName } from './Icon'
 
@@ -81,7 +83,7 @@ function Towns({ disabled, onPick }: { disabled: boolean; onPick: (town: Destina
 }
 
 /** Al escribir salen los sitios guardados y las sugerencias; Buscar consulta a fondo. */
-function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick, children }: {
+function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick, onListening, children }: {
   label: string
   /** Sitios que ya se conocen y se ofrecen al momento. Sin ellos no hay sugerencias: solo se consulta al pulsar Buscar. */
   known?: Destination[]
@@ -91,6 +93,8 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   disabled: boolean
   busyOn: (place: Destination) => string | undefined
   onPick: (place: Destination) => void
+  /** Se abre o se cierra el micrófono: la app tiene que callarse para no oírse a sí misma. */
+  onListening?: (listening: boolean) => void
   children?: ReactNode
 }) {
   const id = useId()
@@ -142,6 +146,22 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
     }
   }
   const clear = () => { setQuery(''); setFound(null); setSuggested([]); setError('') }
+  const dictation = useDictation((heard) => {
+    const { fixed, query: spoken } = spokenDestination(heard)
+    if (!fixed) { setQuery(spoken); void search(spoken); return }
+    const place = known?.find(({ label: name }) => name === FIXED_NAMES[fixed])
+    if (place) onPick(place)
+    else setError(`Todavía no has puesto la dirección de ${FIXED_NAMES[fixed]}.`)
+  })
+  const { listening } = dictation
+  const listeningRef = useRef(onListening)
+  useEffect(() => { listeningRef.current = onListening })
+  useEffect(() => {
+    if (!listening) return
+    listeningRef.current?.(true)
+    return () => listeningRef.current?.(false)
+  }, [listening])
+  const listen = () => { if (listening) { dictation.stop(); return } clear(); dictation.start() }
   const change = (text: string) => {
     if (!text) { clear(); return }
     setQuery(text)
@@ -159,10 +179,12 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   return <>
     <form className="cockpit-place-search" role="search" onSubmit={(event: FormEvent) => { event.preventDefault(); void search(typed) }}>
       <label htmlFor={id}>{label}</label>
-      <input ref={inputRef} id={id} value={query} onChange={(event) => change(event.target.value)} autoComplete="off" enterKeyHint="search" placeholder="Calle y pueblo, negocio o «farmacia»" />
+      <input ref={inputRef} id={id} value={query} onChange={(event) => change(event.target.value)} autoComplete="off" enterKeyHint="search" placeholder={listening ? dictation.partial || 'Di a dónde quieres ir…' : 'Calle y pueblo, negocio o «farmacia»'} />
+      {suggests && dictation.supported && <button type="button" className={listening ? 'cockpit-icon-button cockpit-mic is-listening' : 'cockpit-icon-button cockpit-mic'} aria-label={listening ? 'Dejar de escuchar' : 'Decirlo de viva voz'} aria-pressed={listening} disabled={searching || disabled} onClick={listen}><Icon name="mic" size={24} /></button>}
       <button type="submit" className="cockpit-button" disabled={searching || disabled}><Icon name="search" size={20} />{searching ? 'Buscando…' : 'Buscar'}</button>
     </form>
-    {error && <p className="cockpit-dialog__error" role="alert">{error}</p>}
+    {(error || dictation.problem) && <p className="cockpit-dialog__error" role="alert">{error || dictation.problem}</p>}
+    {listening && <p className="cockpit-dialog__note" role="status">{dictation.partial ? `«${dictation.partial}»` : 'Escuchando. Di por ejemplo «Estepona», «a casa» o «farmacia en San Roque».'}</p>}
     {found ? <>
       <p className="cockpit-dialog__note" role="status">
         {!found.places.length ? `No aparece «${found.query}». Prueba con la calle y el pueblo, sin abreviaturas.`
@@ -181,11 +203,12 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   </>
 }
 
-type View = 'go' | 'edit' | 'origin' | FixedPlace
+type View = 'go' | 'stop' | 'edit' | 'origin' | FixedPlace
 
-const TITLES: Record<View, string> = { go: '¿A dónde vamos?', edit: 'Editar destinos', origin: 'Elegir otra salida', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
+const TITLES: Record<View, string> = { go: '¿A dónde vamos?', stop: 'Añadir una parada', edit: 'Editar destinos', origin: 'Elegir otra salida', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
 
-export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFromHere, onRoute, onClose }: {
+export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastKnown, near, onGoFromHere, onRoute, onStop, onListening, onClose }: {
+  initialView?: 'go' | 'stop'
   places: Places
   /** Devuelve false si la tablet no deja guardarlo. */
   onPlacesChange: (places: Places) => boolean
@@ -194,9 +217,12 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
   near: Coordinate
   onGoFromHere: (here: Coordinate, to: Destination) => Promise<void>
   onRoute: (from: Destination, to: Destination) => Promise<void>
+  /** Pasar por un sitio sin perder el destino. Solo si hay un viaje al que añadir la parada. */
+  onStop?: (place: Destination) => Promise<void>
+  onListening?: (listening: boolean) => void
   onClose: () => void
 }) {
-  const [view, setView] = useState<View>('go')
+  const [view, setView] = useState<View>(initialView)
   /** Sin elegir otra, se sale de donde está el coche. */
   const [origin, setOrigin] = useState<Destination | null>(null)
   const [busy, setBusy] = useState<{ key: string; text: string; canClose: boolean } | null>(null)
@@ -238,6 +264,16 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
       setBusy(null)
     }
   }
+  const addStop = async (place: Destination) => {
+    setError('')
+    setBusy({ key: placeKey(place), text: 'Añadiendo la parada…', canClose: false })
+    try {
+      await onStop!(place)
+    } catch (reason) {
+      setError(routeProblem(reason, place))
+      setBusy(null)
+    }
+  }
   const saveFixed = (kind: FixedPlace, place: Destination) => {
     show('go')
     change(setFixedPlace(places, kind, place, Date.now()), `Dirección de ${FIXED_NAMES[kind]} guardada: ${place.label}.`)
@@ -259,7 +295,7 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
   const disabled = busy !== null
   const busyOn = (place: Destination) => busy?.key === placeKey(place) ? busy.text : undefined
   const measured: Coordinate | null = lastKnown && [lastKnown.longitude, lastKnown.latitude]
-  const search = { near: origin?.coordinate ?? measured ?? near, measureFrom: origin?.coordinate ?? measured, disabled, busyOn }
+  const search = { near: origin?.coordinate ?? measured ?? near, measureFrom: origin?.coordinate ?? measured, disabled, busyOn, onListening }
   const known: Destination[] = [...FIXED.flatMap((kind) => places[kind] ? [{ ...places[kind], label: FIXED_NAMES[kind], address: places[kind].label }] : []), ...places.recent, ...TOWNS]
   const back = <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => show('go')}>Volver</button>
   const messages = <>
@@ -289,7 +325,13 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
             ? <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => setOrigin(null)}><Icon name="locate" size={20} />Salir de donde estoy</button>
             : <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('origin')}><Icon name="locate" size={20} />Elegir otra salida</button>}
           {hasPlaces && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('edit')}><Icon name="list" size={20} />Editar destinos</button>}
+          {onStop && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('stop')}><Icon name="plus" size={20} />Añadir parada</button>}
         </div>
+      </PlaceSearch>}
+      {view === 'stop' && <PlaceSearch key="stop" label="Buscar dónde parar" known={known} {...search} onPick={(place) => { void addStop(place) }}>
+        <p className="cockpit-dialog__note">La ruta pasará por ahí y seguirá después hasta tu destino.</p>
+        <Towns disabled={disabled} onPick={(town) => { void addStop(town) }} />
+        {initialView === 'go' && back}
       </PlaceSearch>}
       {view === 'origin' && <PlaceSearch key="origin" label="Buscar salida" known={known} {...search} onPick={(place) => { setOrigin(place); show('go') }}>
         <Towns disabled={disabled} onPick={(town) => { setOrigin(town); show('go') }} />
@@ -316,7 +358,7 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
         </div>
         {back}
       </>}
-      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' ? 'Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
+      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' || view === 'stop' ? 'Al hablar, el navegador suele mandar la voz a Google para entenderla · Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
     </DialogFrame>
   )
 }

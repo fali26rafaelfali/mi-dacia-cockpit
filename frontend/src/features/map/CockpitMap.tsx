@@ -77,9 +77,11 @@ interface CockpitMapProps {
   onRainAhead?: (rain: RainAhead | null) => void
   /** Metros sobre el mar del terreno donde está el coche. La del GPS sale unos 50 m más alta en España. */
   onAltitude?: (metres: number | null) => void
+  /** El tiempo de donde está el coche, para enseñarlo junto a la hora. */
+  onWeather?: (shown: ShownWeather) => void
 }
 
-export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude }: CockpitMapProps) {
+export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude, onWeather }: CockpitMapProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -104,7 +106,9 @@ export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipalit
   const insideRef = useRef(false)
   const steer = useCallback((degrees: number) => { if (steeringRef.current) steeringRef.current.style.transform = `rotate(${degrees.toFixed(2)}deg)` }, [])
   /** El de donde va el coche, y si va a llover más adelante. */
-  const [{ weather, notice, ahead }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null, ahead: null })
+  const [shownWeather, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null, ahead: null })
+  const { weather, ahead } = shownWeather
+  useEffect(() => { onWeather?.(shownWeather) }, [shownWeather, onWeather])
   useEffect(() => { onRainAhead?.(ahead) }, [ahead, onRainAhead])
   const [altitude, setAltitude] = useState<number | null>(null)
   useEffect(() => { onAltitude?.(altitude) }, [altitude, onAltitude])
@@ -392,11 +396,10 @@ export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipalit
         {away && <button type="button" className="cockpit-map-recenter" onClick={backToCar}><Icon name="locate" size={22} />Centrar</button>}
       </div>
       <div className="cockpit-map-place">
-        {/* Una sola tarjeta, y lo que no se sabe no se cuenta. La lluvia que viene, antes que el tiempo de aquí: al final se corta. */}
         <Icon name="pin" size={18} />
         <span>
           <strong>{telemetry.roadName || 'Vía sin nombre'}</strong>
-          {(municipality || notice || weather) && <small>{municipality}{notice && <b>{municipality && ' · '}{notice}</b>}{(municipality || notice) && weather && ' · '}{weather && `${weather.label}, ${Math.round(weather.temperatureC)} °C`}</small>}
+          {municipality && <small>{municipality}</small>}
         </span>
       </div>
     </div>

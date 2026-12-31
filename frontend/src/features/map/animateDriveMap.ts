@@ -334,10 +334,12 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     map.jumpTo({ ...view, center: [...center], padding: { top, right: 0, bottom: 0, left: 0 } })
   }
 
-  const elevationAt = (aheadM: number) => {
-    const metres = map.queryTerrainElevation([...moveCoordinate(shown, heading, aheadM)])
-    return metres !== null && Number.isFinite(metres) ? metres : null
+  /** Null también si el mapa no lo sabe de verdad: sin medir da 32.768 m bajo el mar. */
+  const terrainAt = (coordinate: Coordinate) => {
+    const metres = map.queryTerrainElevation([...coordinate])
+    return metres !== null && metres > -1_000 ? metres : null
   }
+  const elevationAt = (aheadM: number) => terrainAt(moveCoordinate(shown, heading, aheadM))
 
   const moveSeat = (view: SeatView, dt: number) => {
     // El muelle va siempre algo por detrás: en una cuesta la cámara acabaría bajo el suelo si no se mira por delante.
@@ -405,8 +407,8 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
 
     if (onElevation && now - lastElevationTime >= 500) {
       const near = map.getZoom() >= ELEVATION_MIN_ZOOM
-      const elevation = near ? map.queryTerrainElevation([...shown]) : null
-      if (!near || (elevation !== null && Number.isFinite(elevation))) onElevation(elevation)
+      const elevation = near ? terrainAt(shown) : null
+      if (!near || elevation !== null) onElevation(elevation)
       lastElevationTime = now
     }
 

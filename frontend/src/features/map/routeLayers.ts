@@ -41,8 +41,8 @@ function addImages(map: MapLibreMap) {
     context.lineTo(58, 48)
     context.stroke()
   })
-  addImage(map, 'route-destination-pin', 120, 156, 3, (context) => {
-    context.fillStyle = '#e23b3b'
+  for (const [name, colour] of [['route-destination-pin', '#e23b3b'], ['route-stop-pin', '#e8871e']]) addImage(map, name, 120, 156, 3, (context) => {
+    context.fillStyle = colour
     context.strokeStyle = '#fff'
     context.lineWidth = 8
     context.beginPath()
@@ -77,7 +77,7 @@ export function routeArrows(route: DriveRoute) {
 
 export function installRouteLayers(map: MapLibreMap): void {
   addImages(map)
-  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-destination']) map.addSource(source, { ...ON_THE_GROUND, data: nothing })
+  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-stops', 'route-destination']) map.addSource(source, { ...ON_THE_GROUND, data: nothing })
   const layers = map.getStyle().layers
   // Debajo de los edificios (se ve a través de ellos) y de los nombres de las calles.
   const buildings = layers.find(({ id }) => id === 'building-3d')?.id ?? layers.find(({ type }) => type === 'symbol')?.id
@@ -102,6 +102,10 @@ export function installRouteLayers(map: MapLibreMap): void {
   }, names)
   installManeuverPreview(map, buildings, names)
   map.addLayer({
+    id: 'route-stops', type: 'symbol', source: 'route-stops',
+    layout: { 'icon-image': 'route-stop-pin', 'icon-size': .8, 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
+  })
+  map.addLayer({
     id: 'route-destination', type: 'symbol', source: 'route-destination',
     layout: { 'icon-image': 'route-destination-pin', 'icon-anchor': 'bottom', 'icon-allow-overlap': true, 'icon-ignore-placement': true },
   })
@@ -123,6 +127,7 @@ export function showRoute(map: MapLibreMap, route: DriveRoute): void {
   const set = (id: string, data: Parameters<GeoJSONSource['setData']>[0]) => (map.getSource(id) as GeoJSONSource | undefined)?.setData(data)
   set('demo-route', line(drivePath(route).map(({ coordinate }) => coordinate)))
   set('route-arrows', routeArrows(route))
+  set('route-stops', { type: 'FeatureCollection', features: route.maneuvers.filter(({ type }) => type === 'waypoint').map(({ coordinate }) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...coordinate] } })) })
   set('route-destination', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...end] } })
   scaleStreets(map, latitude)
   if (map.getLayer('lane-centre')) map.setPaintProperty('lane-centre', 'line-width', realWidth(.17, latitude, () => .9))

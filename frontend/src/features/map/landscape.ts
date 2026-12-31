@@ -5,6 +5,7 @@ import { FieldLayer } from './fieldLayer'
 import { GROUND_TILES, installGround } from './groundTiles'
 import { atNight, HORIZON_BLEND, landscapeLight, NIGHT_WINDOWS, toHex, WATER, type LandscapeLight, type LightConditions } from './landscapeLight'
 import { MountainLayer } from './mountainLayer'
+import { plainAddress } from './reliefGaps'
 import type { ReliefSources } from './reliefMessages'
 import { createLightFade } from './lightFade'
 import { RainLayer, type Weather } from './rainLayer'
@@ -62,7 +63,10 @@ const setPaint = (map: MapLibreMap, layer: string, property: string, value: unkn
   if (map.getLayer(layer)) (map.setPaintProperty as (layer: string, property: string, value: unknown) => void).call(map, layer, property, value)
 }
 
-const tilesOf = (map: MapLibreMap, source: string): string | null => (map.getSource(source) as VectorTileSource | undefined)?.tiles?.[0] ?? null
+const tilesOf = (map: MapLibreMap, source: string): string | null => {
+  const address = (map.getSource(source) as VectorTileSource | undefined)?.tiles?.[0]
+  return address ? plainAddress(address) : null
+}
 
 /** Dirección de una tesela de una fuente del mapa, o null si aún no se sabe. */
 const tileAddress = (map: MapLibreMap, source: string, z: number, x: number, y: number) => tilesOf(map, source)?.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)) ?? null

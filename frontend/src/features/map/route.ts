@@ -7,6 +7,7 @@ import type {
   Coordinate,
   DriveRoute,
   RoadClass,
+  RoadStep,
   RouteLegTime,
   RouteManeuver,
   RoutePoint,
@@ -31,18 +32,6 @@ const toRadians = (degrees: number) => (degrees * Math.PI) / 180
 const toDegrees = (radians: number) => (radians * 180) / Math.PI
 const clamp = (value: number, minimum: number, maximum: number) =>
   Math.min(maximum, Math.max(minimum, value))
-
-interface RoadStep {
-  distanceM: number
-  durationS?: number
-  name: string
-  type: string
-  modifier: string
-  exit?: number
-  location?: Coordinate
-  bearingAfter?: number
-  lanes?: { indications: string[]; valid: boolean }[]
-}
 
 export function distanceBetween(a: Coordinate, b: Coordinate): number {
   const lat1 = toRadians(a[1])
@@ -211,6 +200,7 @@ export function buildDriveRoute(
   })
 
   applyAccelerationEnvelope(points)
+  const pointNear = (distanceM: number) => points.reduce((closest, point) => Math.abs(point.distanceM - distanceM) < Math.abs(closest.distanceM - distanceM) ? point : closest, points[0]).coordinate
   const legTimes: RouteLegTime[] = []
   if (stepsDistance > 0 && roadSteps.every((step) => step.durationS !== undefined)) {
     const scale = totalDistance / stepsDistance
@@ -222,14 +212,18 @@ export function buildDriveRoute(
     }
   }
   let stepCursor = 0
-  const parsedManeuvers: RouteManeuver[] = roadSteps.flatMap((step) => {
+  const lastArrival = roadSteps.findLastIndex(({ type }) => type === 'arrive')
+  const parsedManeuvers: RouteManeuver[] = roadSteps.flatMap((step, index) => {
     const distanceM = stepCursor * totalDistance / Math.max(1, stepsDistance)
     stepCursor += Math.max(0, step.distanceM)
     if (step.type === 'depart') return []
-    const routePoint = points.reduce((closest, point) => Math.abs(point.distanceM - distanceM) < Math.abs(closest.distanceM - distanceM) ? point : closest, points[0])
+    // Cada parada llega como una llegada más; solo la última es la del destino.
+    if (step.type === 'arrive' && index !== lastArrival) {
+      return [{ distanceM, coordinate: step.location ?? pointNear(distanceM), type: 'waypoint', modifier: 'straight', roadName: '' }]
+    }
     return [{
       distanceM: step.type === 'arrive' ? totalDistance : distanceM,
-      coordinate: step.location ?? routePoint.coordinate,
+      coordinate: step.location ?? pointNear(distanceM),
       type: step.type,
       modifier: step.modifier,
       exit: step.exit,
@@ -249,7 +243,8 @@ export function buildDriveRoute(
     }
     inferredManeuvers.push({ distanceM: totalDistance, coordinate: points[points.length - 1].coordinate, type: 'arrive', modifier: 'straight', roadName: '' })
   }
-  return { points, maneuvers: parsedManeuvers.length ? parsedManeuvers : inferredManeuvers, distanceM: totalDistance, legTimes, source }
+  const stops = parsedManeuvers.filter(({ type }) => type === 'waypoint').map(({ distanceM }) => distanceM)
+  return { points, maneuvers: parsedManeuvers.length ? parsedManeuvers : inferredManeuvers, distanceM: totalDistance, legTimes, source, ...(stops.length > 0 && { stops }) }
 }
 
 function isCoordinate(value: unknown): value is [number, number] {
@@ -330,27 +325,33 @@ const ANSWER_MS = 8_000
 /** Si el de siempre se cae, este rato se empieza por el de reserva: esperar en cada recálculo son cientos de metros sin guía. */
 const MAIN_REST_MS = 5 * 60_000
 
-type RouteService = (start: Coordinate, end: Coordinate, headingDeg: number | null) => string
+/** `places`: la salida, las paradas y el destino. */
+type RouteService = (places: readonly Coordinate[], headingDeg: number | null) => string
 
-const mainService: RouteService = (start, end, headingDeg) =>
-  `${OSRM_BASE_URL}/route/v1/driving/${start[0]},${start[1]};${end[0]},${end[1]}?overview=full&geometries=geojson&steps=true${headingDeg === null ? '' : `&bearings=${headingDeg},${HEADING_RANGE_DEG};`}`
+const mainService: RouteService = (places, headingDeg) =>
+  `${OSRM_BASE_URL}/route/v1/driving/${places.map(([longitude, latitude]) => `${longitude},${latitude}`).join(';')}?overview=full&geometries=geojson&steps=true${headingDeg === null ? '' : `&bearings=${headingDeg},${HEADING_RANGE_DEG}${';'.repeat(places.length - 1)}`}`
 
-/** Otro programa en otra máquina, que sabe contestar con el mismo formato. */
-const reserveService: RouteService = (start, end, headingDeg) => {
+const valhalla = (places: readonly Coordinate[], headingDeg: number | null, costing: object) => {
   const heading = headingDeg === null ? {} : { heading: headingDeg, heading_tolerance: HEADING_RANGE_DEG }
   const request = {
-    locations: [{ lon: start[0], lat: start[1], ...heading }, { lon: end[0], lat: end[1] }],
-    costing: 'auto', format: 'osrm', shape_format: 'geojson', units: 'kilometers',
+    locations: places.map(([lon, lat], index) => ({ lon, lat, ...(index === 0 && heading) })),
+    costing: 'auto', format: 'osrm', shape_format: 'geojson', units: 'kilometers', ...costing,
   }
   return `${VALHALLA_BASE_URL}/route?json=${encodeURIComponent(JSON.stringify(request))}`
 }
 
-async function askService(service: RouteService, start: Coordinate, end: Coordinate, headingDeg: number | null, signal?: AbortSignal): Promise<DriveRoute> {
+/** Otro programa en otra máquina, que sabe contestar con el mismo formato. */
+const reserveService: RouteService = (places, headingDeg) => valhalla(places, headingDeg, {})
+
+/** El de siempre no sabe qué carreteras son de pago; este sí. Si no hay otra forma de llegar, las usa. */
+const freeRoadsService: RouteService = (places, headingDeg) => valhalla(places, headingDeg, { costing_options: { auto: { use_tolls: 0 } } })
+
+async function askService(service: RouteService, places: readonly Coordinate[], headingDeg: number | null, signal?: AbortSignal): Promise<DriveRoute> {
   const requestController = new AbortController()
   const timeout = window.setTimeout(() => requestController.abort(), ANSWER_MS)
   const forwardAbort = () => requestController.abort()
   signal?.addEventListener('abort', forwardAbort, { once: true })
-  const ask = (heading: number | null) => fetch(service(start, end, heading), { signal: requestController.signal })
+  const ask = (heading: number | null) => fetch(service(places, heading), { signal: requestController.signal })
   const askWithHeading = async (heading: number): Promise<unknown> => {
     const response = await ask((Math.round(heading) + 360) % 360)
     if (!response.ok) return null
@@ -371,7 +372,8 @@ async function askService(service: RouteService, start: Coordinate, end: Coordin
     if (!routeCoordinates || routeCoordinates.length < 2) {
       throw new Error('El servidor de rutas devolvió una geometría vacía')
     }
-    return buildDriveRoute(routeCoordinates, 'osrm', extractRoadSteps(payload))
+    const steps = extractRoadSteps(payload)
+    return { ...buildDriveRoute(routeCoordinates, 'osrm', steps), raw: { coordinates: routeCoordinates, steps } }
   } finally {
     window.clearTimeout(timeout)
     signal?.removeEventListener('abort', forwardAbort)
@@ -380,21 +382,38 @@ async function askService(service: RouteService, start: Coordinate, end: Coordin
 
 let mainRestsUntilMs = 0
 
+export interface RouteOptions {
+  /** Sitios por los que pasar antes de llegar, en orden. */
+  via?: readonly { coordinate: Coordinate; label: string }[]
+  avoidTolls?: boolean
+}
+
+/** Pone a cada parada de la ruta el nombre con el que se pidió. */
+export function nameStops(route: DriveRoute, names: readonly string[]): DriveRoute {
+  if (!names.length) return route
+  let next = 0
+  return { ...route, maneuvers: route.maneuvers.map((maneuver) => maneuver.type === 'waypoint' ? { ...maneuver, stopName: names[next++] } : maneuver) }
+}
+
 /** `headingDeg`: hacia dónde va el coche, para que la ruta no empiece mandándolo en dirección contraria. */
 export async function fetchDemoRoute(
   start: Coordinate,
   end: Coordinate,
   signal?: AbortSignal,
   headingDeg: number | null = null,
+  { via = [], avoidTolls = false }: RouteOptions = {},
 ): Promise<DriveRoute> {
-  const services = Date.now() < mainRestsUntilMs ? [reserveService, mainService] : [mainService, reserveService]
+  const places = [start, ...via.map(({ coordinate }) => coordinate), end]
+  const usual = Date.now() < mainRestsUntilMs ? [reserveService, mainService] : [mainService, reserveService]
+  // Sin quien sepa evitar los peajes, mejor una ruta con ellos que ninguna.
+  const services = avoidTolls ? [freeRoadsService, mainService] : usual
   let failure: unknown
   for (const service of services) {
     try {
-      const route = await askService(service, start, end, headingDeg, signal)
+      const route = await askService(service, places, headingDeg, signal)
       if (service === mainService) mainRestsUntilMs = 0
       else if (failure) mainRestsUntilMs = Date.now() + MAIN_REST_MS
-      return route
+      return nameStops(route, via.map(({ label }) => label))
     } catch (error: unknown) {
       if (signal?.aborted) throw error
       failure ??= error
@@ -402,7 +421,7 @@ export async function fetchDemoRoute(
       if (error instanceof NoRoadError) { failure = error; break }
     }
   }
-  const isOriginalDemo = distanceBetween(start, FALLBACK_ROUTE[0]) < 20 && distanceBetween(end, FALLBACK_ROUTE[FALLBACK_ROUTE.length - 1]) < 20
+  const isOriginalDemo = !via.length && distanceBetween(start, FALLBACK_ROUTE[0]) < 20 && distanceBetween(end, FALLBACK_ROUTE[FALLBACK_ROUTE.length - 1]) < 20
   if (isOriginalDemo) return buildDriveRoute(FALLBACK_ROUTE, 'fallback')
   throw failure
 }

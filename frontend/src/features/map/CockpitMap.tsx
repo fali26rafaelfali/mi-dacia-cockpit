@@ -14,8 +14,10 @@ import { installBusinessSigns, type Business, type BusinessSigns } from './busin
 import { installAdaptiveQuality } from './MapEnvironment'
 import { COVERED, OVERVIEW_MAX_ZOOM, pitchForZoom } from './followCamera'
 import { labelInSpanish } from './mapLabels'
+import { RELIEF_PROTOCOL, RELIEF_TILES, reliefTile } from './reliefGaps'
 import { installRouteLayers, scaleRoute, showRoute } from './routeLayers'
 import { cabinLayout, enterSeat, leaveSeat, preloadCabin, type CabinLayout } from './seatView'
+import type { RainAhead } from './routeWeather'
 import { followWeather, type ShownWeather } from './weatherDrive'
 
 maplibregl.setWorkerUrl(`${import.meta.env.BASE_URL}assets/maplibre-gl-worker.mjs`)
@@ -52,9 +54,13 @@ interface CockpitMapProps {
   businessId?: number | null
   /** Se ha tocado un cartel, o el mapa donde no hay ninguno. */
   onBusiness?: (business: Business | null) => void
+  /** Dónde va a llover más adelante, cada vez que cambia lo que dice el aviso del mapa. */
+  onRainAhead?: (rain: RainAhead | null) => void
+  /** Metros sobre el mar del terreno donde está el coche. La del GPS sale unos 50 m más alta en España. */
+  onAltitude?: (metres: number | null) => void
 }
 
-export function CockpitMap({ route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness }: CockpitMapProps) {
+export function CockpitMap({ route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude }: CockpitMapProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -78,8 +84,10 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
   const insideRef = useRef(false)
   const steer = useCallback((degrees: number) => { if (steeringRef.current) steeringRef.current.style.transform = `rotate(${degrees.toFixed(2)}deg)` }, [])
   /** El de donde va el coche, y si va a llover más adelante. */
-  const [{ weather, failed: weatherFailed, notice }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null })
+  const [{ weather, failed: weatherFailed, notice, ahead }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null, ahead: null })
+  useEffect(() => { onRainAhead?.(ahead) }, [ahead, onRainAhead])
   const [altitude, setAltitude] = useState<number | null>(null)
+  useEffect(() => { onAltitude?.(altitude) }, [altitude, onAltitude])
   const [landscape, setLandscape] = useState(false)
   const landscapeRef = useRef(false)
   const backToCar = () => cameraRef.current?.follow(landscapeRef.current ? LANDSCAPE_ZOOM : null)
@@ -173,11 +181,12 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       credits?.classList.remove('maplibregl-compact-show')
       credits?.removeAttribute('open')
     }, ATTRIBUTION_VISIBLE_MS)
+    maplibregl.addProtocol(RELIEF_PROTOCOL, async ({ url }, { signal }) => ({ data: await reliefTile(url, signal) }))
     map.on('load', () => {
       try {
         map.addSource('terrain-dem', {
           type: 'raster-dem',
-          tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+          tiles: [RELIEF_TILES],
           tileSize: 256,
           minzoom: 0,
           maxzoom: 15,
@@ -188,7 +197,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
         // Una fuente separada para sombras evita compartir los cálculos del relieve.
         map.addSource('terrain-shading-dem', {
           type: 'raster-dem',
-          tiles: ['https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png'],
+          tiles: [RELIEF_TILES],
           tileSize: 256, minzoom: 0, maxzoom: 15, encoding: 'terrarium',
         })
         const firstRoad = map.getStyle().layers?.find((layer) => layer.type === 'line' || layer.type === 'symbol' || layer.type === 'fill-extrusion')?.id

@@ -117,7 +117,7 @@ test('sin red lo dice, no inventa lluvia, y lo vuelve a intentar en marcha', asy
   vi.stubGlobal('fetch', offline)
   follow().setRoute(road(20))
   await vi.advanceTimersByTimeAsync(600)
-  expect(shown.at(-1)).toEqual({ weather: null, failed: true, notice: null })
+  expect(shown.at(-1)).toEqual({ weather: null, failed: true, notice: null, ahead: null })
   expect(setRain).not.toHaveBeenCalled()
   vi.stubGlobal('fetch', service)
   drive(1)

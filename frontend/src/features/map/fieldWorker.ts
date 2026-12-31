@@ -3,6 +3,7 @@ import type { FieldReply, FieldRequest } from './fieldMessages'
 import { readScene, type FieldScene } from './fieldPlan'
 import { fineRelief, PLANT_FIELDS, plantCell, preparePlanting, TIER_CELLS, type Planting } from './fieldPlants'
 import { paintGround } from './groundPatterns'
+import { readRelief } from './reliefGaps'
 
 /** Trabajo pesado del campo, fuera del hilo que mueve el mapa. */
 
@@ -43,14 +44,7 @@ const plantings = remember<Planting>(9, async (url) => {
 
 /** Alturas de una imagen «terrarium», leídas tal cual están en el archivo. */
 async function heightsOf(url: string): Promise<{ heights: Float32Array; size: number }> {
-  const response = await fetch(url)
-  if (!response.ok) throw new Error(`Relieve ${response.status}`)
-  const image = await createImageBitmap(await response.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })
-  const context = new OffscreenCanvas(image.width, image.height).getContext('2d', { willReadFrequently: true })
-  if (!context) throw new Error('Sin lienzo para leer imágenes')
-  context.drawImage(image, 0, 0)
-  const { data, width: size } = context.getImageData(0, 0, image.width, image.height)
-  image.close()
+  const { data, width: size } = await readRelief(url)
   const heights = new Float32Array(size * size)
   for (let index = 0; index < heights.length; index += 1) heights[index] = data[index * 4] * 256 + data[index * 4 + 1] + data[index * 4 + 2] / 256 - 32_768
   return { heights, size }

@@ -1,5 +1,6 @@
 import { pieceScene, placePieces, readPieces, type PieceScene } from './buildingPieces'
 import { buildDetail, buildTile, readBuildings, reliefSampler, type Building } from './buildingShapes'
+import { readRelief } from './reliefGaps'
 import { readTilePolygons } from './vectorTile'
 import type { BuildingReply, BuildingRequest } from './buildingMessages'
 
@@ -45,7 +46,7 @@ async function sheet({ light, kind, columns, layers }: Extract<BuildingRequest, 
 
 /** Relieve de la tesela. Las alturas vienen escritas en los colores (formato «terrarium»). */
 async function relief(url: string): Promise<{ heights: Float32Array; size: number }> {
-  const { data, width } = await pixels(url)
+  const { data, width } = await readRelief(url)
   const heights = new Float32Array(width * width)
   for (let index = 0; index < heights.length; index += 1) heights[index] = data[index * 4] * 256 + data[index * 4 + 1] + data[index * 4 + 2] / 256 - 32_768
   return { heights, size: width }

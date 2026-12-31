@@ -37,7 +37,6 @@ export interface RealDriveController extends DemoDriveController {
   /** La tablet no deja guardar: el viaje se perdería al cerrar la app. */
   saveFailed: boolean
   accuracyM: number | null
-  altitudeM: number | null
   offRoute: boolean
   gpsCoordinate: readonly [number, number] | null
   /** Hacia dónde iba la última vez que el GPS lo supo de verdad. */
@@ -55,7 +54,6 @@ interface RealState extends CarHeading {
   playing: boolean
   coordinate: readonly [number, number] | null
   accuracyM: number | null
-  altitudeM: number | null
   offRoute: boolean
   error: string | null
   tripM: number
@@ -76,7 +74,6 @@ const initialState = (): RealState => ({
   bearingDeg: null,
   againstRoute: 0,
   accuracyM: null,
-  altitudeM: null,
   offRoute: false,
   error: null,
   tripM: 0,
@@ -241,7 +238,6 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
         backM,
         courseDeg: gpsDeg !== null && speedKph >= COURSE_SPEED_KPH ? gpsDeg : current.courseDeg,
         accuracyM,
-        altitudeM: position.coords.altitude,
         offRoute,
         offRouteSince: offRoute ? current.offRouteSince ?? now : null,
         error: null,
@@ -281,7 +277,6 @@ export function useRealDrive({ route, enabled }: UseRealDriveOptions): RealDrive
     maxSpeedKph: status.maxSpeedKph,
     saveFailed,
     accuracyM: status.accuracyM,
-    altitudeM: status.altitudeM,
     offRoute: status.offRoute,
     gpsCoordinate: status.coordinate,
     courseDeg: status.courseDeg,

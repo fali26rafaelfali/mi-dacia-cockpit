@@ -22,6 +22,8 @@ export interface RouteManeuver {
   roadName: string
   bearingAfter?: number
   lanes?: RouteLane[]
+  /** Solo en las paradas (tipo `waypoint`): cómo se llama. */
+  stopName?: string
 }
 
 export interface RouteLane {
@@ -43,6 +45,27 @@ export interface DriveRoute {
   /** Vacío si no hay tiempos reales: en ese caso no se puede dar hora de llegada. */
   legTimes: RouteLegTime[]
   source: 'osrm' | 'fallback'
+  /** Metros de la ruta en los que está cada parada, en orden. Sin paradas no viene. */
+  stops?: number[]
+  /** Lo que contestó el servicio, para poder guardar la ruta y rehacerla sin conexión. */
+  raw?: RawRoute
+}
+
+export interface RoadStep {
+  distanceM: number
+  durationS?: number
+  name: string
+  type: string
+  modifier: string
+  exit?: number
+  location?: Coordinate
+  bearingAfter?: number
+  lanes?: RouteLane[]
+}
+
+export interface RawRoute {
+  coordinates: Coordinate[]
+  steps: RoadStep[]
 }
 
 export interface VehiclePose {

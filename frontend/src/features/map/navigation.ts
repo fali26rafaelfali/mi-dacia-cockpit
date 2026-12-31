@@ -56,6 +56,7 @@ export function formatNavigationDistance(distanceM: number): string {
 function arrowFor(maneuver: RouteManeuver): string {
   if (/roundabout|rotary/.test(maneuver.type)) return '⟳'
   if (maneuver.type === 'arrive') return '●'
+  if (maneuver.type === 'waypoint') return '◆'
   if (maneuver.modifier.includes('left')) return maneuver.modifier.includes('slight') ? '↖' : '←'
   if (maneuver.modifier.includes('right')) return maneuver.modifier.includes('slight') ? '↗' : '→'
   if (maneuver.modifier === 'uturn') return '↶'
@@ -65,6 +66,7 @@ function arrowFor(maneuver: RouteManeuver): string {
 function describe(maneuver: RouteManeuver, destination: string): { full: string; short: string } {
   const road = maneuver.roadName ? ` hacia ${maneuver.roadName}` : ''
   if (maneuver.type === 'arrive') return { full: `Has llegado a ${destination}`, short: 'Llegada al destino' }
+  if (maneuver.type === 'waypoint') return { full: maneuver.stopName ? `Tu parada: ${maneuver.stopName}` : 'Tu parada', short: 'Tu parada' }
   if (/exit roundabout|exit rotary/.test(maneuver.type)) return { full: `Sal de la rotonda${road}`, short: 'Sal de la rotonda' }
   if (/roundabout|rotary/.test(maneuver.type)) {
     const exit = maneuver.exit && maneuver.exit > 0 ? `la ${ordinal(maneuver.exit)} salida` : 'la salida indicada'
@@ -98,6 +100,7 @@ function sayGuidance(stage: VoiceGuidance['stage'], maneuver: RouteManeuver, dis
   const { full } = describe(maneuver, '')
   const instruction = full.charAt(0).toLowerCase() + full.slice(1)
   if (maneuver.type === 'arrive') return stage === 'now' ? 'Tu destino está justo delante' : `En ${distanceLabel} llegarás a tu destino`
+  if (maneuver.type === 'waypoint' && stage !== 'far') return stage === 'now' ? 'Tu parada está justo delante' : `En ${distanceLabel} llegarás a tu parada`
   if (stage === 'now') return roundabout ? `En la rotonda, toma ${exit}${road}` : `Ahora, ${instruction}`
   if (stage === 'near') return roundabout ? `En ${distanceLabel}, entra en la rotonda y toma ${exit}${road}` : `En ${distanceLabel}, ${instruction}`
   return `Continúa ${distanceLabel}${currentRoad ? ` por ${currentRoad}` : ' por esta vía'}`

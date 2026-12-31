@@ -2,7 +2,7 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import { setLandscapeWeather, setRain } from './landscape'
 import { loadRealWeather, type MapWeather } from './MapEnvironment'
 import { distanceBetween } from './route'
-import { covers, loadRouteWeather, placesOnRoute, RAIN_MM, rainAhead, rainNotice, rainSpots, rainStrength, weatherAt, type LocalWeather, type RainSpot, type RouteForecast } from './routeWeather'
+import { covers, loadRouteWeather, placesOnRoute, RAIN_MM, rainAhead, rainNotice, rainSpots, rainStrength, weatherAt, type LocalWeather, type RainAhead, type RainSpot, type RouteForecast } from './routeWeather'
 import type { Coordinate, DriveRoute, DriveTelemetry } from './types'
 
 /** Lleva el tiempo de cada tramo al mapa según avanza el coche: la luz, la lluvia y la etiqueta. */
@@ -24,6 +24,8 @@ export interface ShownWeather {
   failed: boolean
   /** «Lluvia en unos 12 km». */
   notice: string | null
+  /** Lo mismo que el aviso, en cifras. */
+  ahead: RainAhead | null
 }
 
 const guess = (weather: MapWeather): LocalWeather => {
@@ -51,7 +53,7 @@ export function followWeather({ map, live, onChange }: {
   let askAgainS = Number.POSITIVE_INFINITY
   let lookedS = Number.NEGATIVE_INFINITY
   let spots: RainSpot[] = []
-  let notice: string | null = null
+  let ahead: RainAhead | null = null
   let lit = ''
   let told = ''
 
@@ -102,11 +104,10 @@ export function followWeather({ map, live, onChange }: {
     if (forecast && nowS - lookedS > LOOK_AHEAD_S) {
       lookedS = nowS
       spots = rainSpots(forecast, places, route, distanceM, nowS)
-      const ahead = here?.wet ? null : rainAhead(forecast, route, distanceM, nowS)
-      notice = ahead && rainNotice(ahead)
+      ahead = here?.wet ? null : rainAhead(forecast, route, distanceM, nowS)
     } else if (!forecast) {
       spots = []
-      notice = null
+      ahead = null
     }
     if (here) {
       const strength = rainStrength(here.rainMm)
@@ -117,7 +118,8 @@ export function followWeather({ map, live, onChange }: {
       lit = light
       setRain(map, { strength, snow: here.snow, wind: here.wind, wetness: wetGround(here), spots, reachM: forecast?.reachM ?? 1, driving: isPlaying })
     }
-    const shown: ShownWeather = { weather: here, failed: failed && !here, notice: here?.wet ? null : notice }
+    const coming = here?.wet ? null : ahead
+    const shown: ShownWeather = { weather: here, failed: failed && !here, notice: coming && rainNotice(coming), ahead: coming }
     const text = JSON.stringify([here && [here.label, Math.round(here.temperatureC), here.isDay, here.fog], shown.failed, shown.notice])
     if (text !== told) onChange(shown)
     told = text

@@ -128,6 +128,7 @@ export function parsePlaces(value: unknown): Places {
     home: parsePlace(saved?.home),
     work: parsePlace(saved?.work),
     recent: asArray<unknown>(saved?.recent).flatMap((place) => parsePlace(place) ?? []),
+    ...(Array.isArray(saved?.towns) && { towns: (saved.towns as unknown[]).flatMap(parseStop) }),
   }
 }
 

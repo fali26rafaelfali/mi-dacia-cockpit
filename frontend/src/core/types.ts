@@ -178,6 +178,8 @@ export interface Places {
   work: SavedPlace | null
   /** Del más reciente al más antiguo. */
   recent: SavedPlace[]
+  /** Los pueblos con botón propio, si se han cambiado. Sin ellos salen los de siempre. */
+  towns?: Destination[]
 }
 
 export interface Weather {

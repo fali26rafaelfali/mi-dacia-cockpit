@@ -25,11 +25,12 @@ const fromSavedRoute = async ({ request, cachedResponse, error }: { request: Req
   return undefined
 }
 
-/** Las imágenes de los dos coches: al cambiar de uno a otro puede no haber cobertura, y las del segundo son menos de 2 MB. */
+/** Las imágenes de todos los coches: al cambiar de uno a otro puede no haber cobertura, y cada uno son unos 2 MB. */
 const CAR_IMAGES = [
-  ...['dacia-stepway', 'kia-sportage'].flatMap((car) => ['3d', '3d-paisaje', 'near', 'near-paisaje', 'height', 'height-paisaje', 'top'].map((view) => `${car}-${view}.webp`)),
+  ...['dacia-stepway', 'kia-sportage', 'seat-leon'].flatMap((car) => ['3d', '3d-paisaje', 'near', 'near-paisaje', 'height', 'height-paisaje', 'top'].map((view) => `${car}-${view}.webp`)),
   'dacia-sandero-stepway-render.webp', 'cabina.webp', 'volante.webp', 'capo.webp',
   'kia-sportage-render.webp', 'cabina-sportage.webp', 'volante-sportage.webp', 'capo-sportage.webp',
+  'seat-leon-render.webp', 'cabina-leon.webp', 'volante-leon.webp', 'capo-leon.webp',
 ]
 
 export default defineConfig({

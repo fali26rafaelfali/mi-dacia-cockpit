@@ -158,6 +158,31 @@ export function getNavigationInstruction(route: DriveRoute, distanceM: number, d
   return { maneuver, distanceM: remaining, distanceLabel: formatNavigationDistance(remaining), instruction: description.full, shortInstruction: description.short, arrow: arrowFor(maneuver) }
 }
 
+/** Más separados que esto, el segundo cartel sale con tiempo de sobra. */
+const THEN_WITHIN_M = 250
+
+export interface ThenInstruction {
+  arrow: string
+  text: string
+  /** Desde que se termina el primero. */
+  distance: string
+}
+
+/** El giro que viene pegado al próximo, para colocarse bien antes de hacer el primero. */
+export function getThenInstruction(route: DriveRoute, { maneuver: first }: NavigationInstruction): ThenInstruction | null {
+  if (!first) return null
+  let fromM = first.distanceM
+  for (const next of route.maneuvers.slice(route.maneuvers.indexOf(first) + 1)) {
+    // Salir de la rotonda es parte de tomarla: se cuenta desde ahí.
+    if (/exit roundabout|exit rotary/.test(next.type)) { fromM = next.distanceM; continue }
+    const arrow = arrowFor(next)
+    if (arrow === '↑') continue
+    const gapM = next.distanceM - fromM
+    return gapM > THEN_WITHIN_M ? null : { arrow, text: describe(next, '').short, distance: `${Math.max(10, Math.round(gapM / 10) * 10)} m` }
+  }
+  return null
+}
+
 export function getGuidancePresentation(navigation: NavigationInstruction, currentRoad: string, destination: string): GuidancePresentation {
   const approachingTurn = navigation.distanceM <= 115
   if (approachingTurn || !navigation.maneuver) {

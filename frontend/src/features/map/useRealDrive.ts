@@ -13,7 +13,7 @@ import { chooseHeading, projectOnRoute, type CarHeading } from './vehicleMotion'
 /** Lo máximo que se puede perder si la tablet cierra la app de golpe. */
 const SAVE_EVERY_MS = 10_000
 /** Al volver a circular tras este tiempo parado empieza otro viaje. */
-const NEW_TRIP_AFTER_MS = 4 * 3_600_000
+export const NEW_TRIP_AFTER_MS = 4 * 3_600_000
 /** Metros desandando la ruta para darse por equivocado. Dar otra vuelta a una rotonda no llega. */
 const WRONG_WAY_M = 60
 /** Más despacio, el rumbo del GPS no es de fiar para pedir una ruta. */

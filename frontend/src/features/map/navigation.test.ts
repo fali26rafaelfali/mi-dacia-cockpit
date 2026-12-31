@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { buildDriveRoute } from './route'
-import { carriedStage, formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
+import { carriedStage, formatNavigationDistance, getGuidancePresentation, getNavigationInstruction, getRemainingSeconds, getThenInstruction, getVoiceGuidance, shouldAnnounceGuidance } from './navigation'
 
 test('describe una rotonda con número de salida y distancia profesional', () => {
   const route = buildDriveRoute([[-5.45, 36.14], [-5.44, 36.145], [-5.43, 36.15]], 'osrm', [
@@ -126,4 +126,23 @@ test('en una calle sin nombre indica el destino con una frase correcta', () => {
   ])
   const far = getNavigationInstruction(route, 0, 'San Roque')
   expect(getGuidancePresentation(far, '', 'San Roque').instruction).toBe('Continúa recto hacia San Roque')
+})
+
+test('avisa del segundo giro solo si viene pegado al primero', () => {
+  // Una recta de 1.000 metros justos, para que las distancias de los pasos sean las de la ruta.
+  const steps = (...list: [distanceM: number, type: string, modifier: string, exit?: number][]) => {
+    const totalM = list.reduce((total, [distanceM]) => total + distanceM, 0)
+    return buildDriveRoute([[-5.45, 36.14], [-5.45, 36.14 + totalM / 111_194.93]], 'osrm', list.map(([distanceM, type, modifier, exit]) => ({ distanceM, type, modifier, exit, name: 'Calle Sol' })))
+  }
+  const then = (route: ReturnType<typeof steps>, atM = 0) => getThenInstruction(route, getNavigationInstruction(route, atM, 'Taller'))
+  const close = steps([500, 'depart', 'straight'], [60, 'turn', 'left'], [440, 'turn', 'right'], [0, 'arrive', 'straight'])
+  expect(then(close)).toEqual({ arrow: '→', text: 'Gira a la derecha', distance: '60 m' })
+  // Hecho el primero ya no hay otro cerca: el destino queda a 440 metros.
+  expect(then(close, 520)).toBeNull()
+  expect(then(steps([500, 'depart', 'straight'], [300, 'turn', 'left'], [200, 'turn', 'right'], [0, 'arrive', 'straight']))).toBeNull()
+  // Seguir recto no es un giro, y la rotonda se cuenta desde su salida.
+  expect(then(steps([400, 'depart', 'straight'], [50, 'turn', 'left'], [50, 'new name', 'straight'], [500, 'roundabout', 'right', 2], [0, 'arrive', 'straight']))).toEqual({ arrow: '⟳', text: 'Rotonda · la segunda salida', distance: '100 m' })
+  expect(then(steps([400, 'depart', 'straight'], [220, 'roundabout', 'right', 3], [80, 'exit roundabout', 'right'], [300, 'turn', 'left'], [0, 'arrive', 'straight']))).toEqual({ arrow: '←', text: 'Gira a la izquierda', distance: '80 m' })
+  expect(then(steps([900, 'depart', 'straight'], [100, 'turn', 'left'], [0, 'arrive', 'straight']))).toEqual({ arrow: '●', text: 'Llegada al destino', distance: '100 m' })
+  expect(then(steps([900, 'depart', 'straight'], [0, 'arrive', 'straight']))).toBeNull()
 })

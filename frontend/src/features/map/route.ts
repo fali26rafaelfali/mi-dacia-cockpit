@@ -1,6 +1,7 @@
 import {
   FALLBACK_ROUTE,
   OSRM_BASE_URL,
+  VALHALLA_BASE_URL,
 } from '../demo/constants'
 import type {
   Coordinate,
@@ -324,6 +325,61 @@ const HEADING_RANGE_DEG = 60
 /** Si en esa dirección la calle más cercana está más lejos, el rumbo era el de antes de girar. */
 const MAX_START_GAP_M = 40
 
+/** Un servidor colgado no puede dejar esperando más que esto. */
+const ANSWER_MS = 8_000
+/** Si el de siempre se cae, este rato se empieza por el de reserva: esperar en cada recálculo son cientos de metros sin guía. */
+const MAIN_REST_MS = 5 * 60_000
+
+type RouteService = (start: Coordinate, end: Coordinate, headingDeg: number | null) => string
+
+const mainService: RouteService = (start, end, headingDeg) =>
+  `${OSRM_BASE_URL}/route/v1/driving/${start[0]},${start[1]};${end[0]},${end[1]}?overview=full&geometries=geojson&steps=true${headingDeg === null ? '' : `&bearings=${headingDeg},${HEADING_RANGE_DEG};`}`
+
+/** Otro programa en otra máquina, que sabe contestar con el mismo formato. */
+const reserveService: RouteService = (start, end, headingDeg) => {
+  const heading = headingDeg === null ? {} : { heading: headingDeg, heading_tolerance: HEADING_RANGE_DEG }
+  const request = {
+    locations: [{ lon: start[0], lat: start[1], ...heading }, { lon: end[0], lat: end[1] }],
+    costing: 'auto', format: 'osrm', shape_format: 'geojson', units: 'kilometers',
+  }
+  return `${VALHALLA_BASE_URL}/route?json=${encodeURIComponent(JSON.stringify(request))}`
+}
+
+async function askService(service: RouteService, start: Coordinate, end: Coordinate, headingDeg: number | null, signal?: AbortSignal): Promise<DriveRoute> {
+  const requestController = new AbortController()
+  const timeout = window.setTimeout(() => requestController.abort(), ANSWER_MS)
+  const forwardAbort = () => requestController.abort()
+  signal?.addEventListener('abort', forwardAbort, { once: true })
+  const ask = (heading: number | null) => fetch(service(start, end, heading), { signal: requestController.signal })
+  const askWithHeading = async (heading: number): Promise<unknown> => {
+    const response = await ask((Math.round(heading) + 360) % 360)
+    if (!response.ok) return null
+    const payload: unknown = await response.json()
+    return extractGap(payload, 0) > MAX_START_GAP_M ? null : payload
+  }
+  const askAnyWay = async (): Promise<unknown> => {
+    const response = await ask(null)
+    if (response.status === 400 && (await response.clone().json().catch(() => null) as { code?: string } | null)?.code === 'NoRoute') throw new NoRoadError(null)
+    if (!response.ok) throw new Error(`El servidor de rutas respondió ${response.status}`)
+    return response.json()
+  }
+  try {
+    const payload = (headingDeg === null ? null : await askWithHeading(headingDeg)) ?? await askAnyWay()
+    const gapM = extractGap(payload, -1)
+    if (gapM > MAX_LAST_GAP_M) throw new NoRoadError(gapM)
+    const routeCoordinates = extractCoordinates(payload)
+    if (!routeCoordinates || routeCoordinates.length < 2) {
+      throw new Error('El servidor de rutas devolvió una geometría vacía')
+    }
+    return buildDriveRoute(routeCoordinates, 'osrm', extractRoadSteps(payload))
+  } finally {
+    window.clearTimeout(timeout)
+    signal?.removeEventListener('abort', forwardAbort)
+  }
+}
+
+let mainRestsUntilMs = 0
+
 /** `headingDeg`: hacia dónde va el coche, para que la ruta no empiece mandándolo en dirección contraria. */
 export async function fetchDemoRoute(
   start: Coordinate,
@@ -331,42 +387,24 @@ export async function fetchDemoRoute(
   signal?: AbortSignal,
   headingDeg: number | null = null,
 ): Promise<DriveRoute> {
-  const coordinates = `${start[0]},${start[1]};${end[0]},${end[1]}`
-  const url = `${OSRM_BASE_URL}/route/v1/driving/${coordinates}?overview=full&geometries=geojson&steps=true`
-  const requestController = new AbortController()
-  const timeout = window.setTimeout(() => requestController.abort(), 8_000)
-  const forwardAbort = () => requestController.abort()
-  signal?.addEventListener('abort', forwardAbort, { once: true })
-  const askWithHeading = async (heading: number): Promise<unknown> => {
-    const response = await fetch(`${url}&bearings=${(Math.round(heading) + 360) % 360},${HEADING_RANGE_DEG};`, { signal: requestController.signal })
-    if (!response.ok) return null
-    const payload: unknown = await response.json()
-    return extractGap(payload, 0) > MAX_START_GAP_M ? null : payload
-  }
-  const ask = async (): Promise<unknown> => {
-    const response = await fetch(url, { signal: requestController.signal })
-    if (response.status === 400 && (await response.clone().json().catch(() => null) as { code?: string } | null)?.code === 'NoRoute') throw new NoRoadError(null)
-    if (!response.ok) throw new Error(`OSRM respondió ${response.status}`)
-    return response.json()
-  }
-  try {
-    const payload = (headingDeg === null ? null : await askWithHeading(headingDeg)) ?? await ask()
-    const gapM = extractGap(payload, -1)
-    if (gapM > MAX_LAST_GAP_M) throw new NoRoadError(gapM)
-    const routeCoordinates = extractCoordinates(payload)
-    if (!routeCoordinates || routeCoordinates.length < 2) {
-      throw new Error('OSRM devolvió una geometría vacía')
+  const services = Date.now() < mainRestsUntilMs ? [reserveService, mainService] : [mainService, reserveService]
+  let failure: unknown
+  for (const service of services) {
+    try {
+      const route = await askService(service, start, end, headingDeg, signal)
+      if (service === mainService) mainRestsUntilMs = 0
+      else if (failure) mainRestsUntilMs = Date.now() + MAIN_REST_MS
+      return route
+    } catch (error: unknown) {
+      if (signal?.aborted) throw error
+      failure ??= error
+      // Ha contestado: no hay carretera. Preguntar al otro no la va a poner.
+      if (error instanceof NoRoadError) { failure = error; break }
     }
-    return buildDriveRoute(routeCoordinates, 'osrm', extractRoadSteps(payload))
-  } catch (error: unknown) {
-    if (signal?.aborted) throw error
-    const isOriginalDemo = distanceBetween(start, FALLBACK_ROUTE[0]) < 20 && distanceBetween(end, FALLBACK_ROUTE[FALLBACK_ROUTE.length - 1]) < 20
-    if (isOriginalDemo) return buildDriveRoute(FALLBACK_ROUTE, 'fallback')
-    throw error
-  } finally {
-    window.clearTimeout(timeout)
-    signal?.removeEventListener('abort', forwardAbort)
   }
+  const isOriginalDemo = distanceBetween(start, FALLBACK_ROUTE[0]) < 20 && distanceBetween(end, FALLBACK_ROUTE[FALLBACK_ROUTE.length - 1]) < 20
+  if (isOriginalDemo) return buildDriveRoute(FALLBACK_ROUTE, 'fallback')
+  throw failure
 }
 
 export function createFallbackRoute(): DriveRoute {

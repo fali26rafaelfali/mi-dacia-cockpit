@@ -12,7 +12,8 @@ export interface DashReadings {
   /** «40 metros»; vacío si no se puede guiar. */
   distance: string
   arrivalTime: string
-  remainingKm: number
+  /** null mientras no se sabe. */
+  remainingKm: number | null
 }
 
 const CLUSTER = { width: 492, height: 200 }
@@ -64,7 +65,7 @@ export function Cabin({ layout, wheelRef, dash }: { layout: CabinLayout; wheelRe
       </div>
       <div className="cockpit-cabin__screen" style={{ ...SCREEN, transform: PLACES.screen }}>
         <p><Icon name={dash.arrow} size={104} /><strong>{short(dash.distance)}</strong></p>
-        <p><span><small>Llegada</small>{dash.arrivalTime}</span><span><small>Restan</small>{decimal(dash.remainingKm)} km</span></p>
+        <p><span><small>Llegada</small>{dash.arrivalTime}</span><span><small>Restan</small>{dash.remainingKm === null ? '–' : `${decimal(dash.remainingKm)} km`}</span></p>
       </div>
       <div className="cockpit-cabin__wheel" style={{ width: WHEEL_PX, height: WHEEL_PX, transform: PLACES.wheel }}><img ref={wheelRef} src={cabinImage('volante')} alt="" /></div>
     </div>

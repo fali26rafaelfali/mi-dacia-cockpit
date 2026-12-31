@@ -468,6 +468,37 @@ test('el menú tiene 15 opciones y ninguna es solo un aviso', async () => {
   }
 })
 
+test('se elige el coche en Ajustes, cambia en toda la app y se recuerda', async () => {
+  const shown = () => [...document.querySelectorAll<HTMLImageElement>('.cockpit-car-3d img')].map(({ src }) => src.split('/').pop())
+  const header = () => document.querySelector('.cockpit-header__brand')!.textContent
+  const first = render(<App />)
+  await wait(100)
+  expect(header()).toContain('Mi Dacia')
+  expect(shown()).toEqual(['dacia-sandero-stepway-render.webp'])
+  openMenuItem(/^Ajustes/)
+  const car = (name: string) => screen.getByRole<HTMLInputElement>('radio', { name })
+  expect(car('Dacia Sandero Stepway').checked).toBe(true)
+  fireEvent.click(car('Kia Sportage'))
+  expect(car('Kia Sportage').checked).toBe(true)
+  expect(header()).toContain('Mi KiaSportage')
+  expect(shown()).toEqual(['kia-sportage-render.webp'])
+  fireEvent.click(screen.getByRole('button', { name: 'Cerrar' }))
+  openMenuItem(/^Códigos de avería/)
+  fireEvent.change(screen.getByLabelText('Código o pieza'), { target: { value: 'P1ABC' } })
+  expect(screen.getByRole('link', { name: 'Buscar en internet' }).getAttribute('href')).toContain('P1ABC%20Kia%20Sportage')
+  first.unmount()
+  render(<App />)
+  await wait(100)
+  expect(header()).toContain('Mi Kia')
+})
+
+test('con un coche que no existe guardado, sale el Dacia', async () => {
+  localStorage.setItem('cockpit_settings', JSON.stringify({ car: 'tractor' }))
+  render(<App />)
+  await wait(100)
+  expect(document.querySelector('.cockpit-header__brand')!.textContent).toContain('Mi Dacia')
+})
+
 test('sin voz no dice nada y el ajuste se recuerda', async () => {
   const spoken = captureSpeech()
   const first = render(<App />)
@@ -783,15 +814,47 @@ test('sin GPS lo dice, deja elegir otra salida y no cambia de modo', async () =>
   expect(screen.getByRole('alert').textContent).toContain('no deja usar la ubicación')
   expect(savedPlaces()).toBeNull()
 
-  fireEvent.click(screen.getByRole('button', { name: 'Elegir otra salida' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Sales de Donde estoy ahora' }))
   fireEvent.click(screen.getByRole('button', { name: 'Estepona' }))
-  expect(dialogText()).toContain('Salida: Estepona')
+  expect(screen.getByRole('button', { name: 'Sales de Estepona' })).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Vas a Elige el destino' }).getAttribute('aria-pressed')).toBe('true')
   fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
   await wait(100)
   expect(asking).toHaveLength(1)
   expect(screen.getAllByText('Estepona → Tarifa').length).toBeGreaterThan(0)
   expect(isReal()).toBe(false)
   expect(recentLabels()).toEqual(['Tarifa'])
+})
+
+test('con el GPS puesto, la ruta desde otro sitio se queda para verla y se sale de verdad con un toque', async () => {
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(-5.35, 36.17)
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: 'Sales de Donde estoy ahora' }))
+  // Sin conexión también: las capitales van en la app, y una provincia lleva a la suya.
+  write('Buscar salida', 'alava')
+  fireEvent.click(screen.getByRole('button', { name: /^Vitoria-Gasteiz/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
+  await wait(100)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(osrmUrls.at(-1)).toContain('/driving/-2.6731,42.8467;-5.6044,36.013?')
+  expect(isReal()).toBe(false)
+  expect(screen.getByText('Así es la ruta desde Vitoria-Gasteiz')).toBeTruthy()
+  // Antes, al no estar allí, se cambiaba sola por otra desde el coche.
+  const asked = osrmUrls.length
+  await wait(30_000)
+  expect(osrmUrls).toHaveLength(asked)
+  expect(screen.getAllByText('Vitoria-Gasteiz → Tarifa').length).toBeGreaterThan(0)
+
+  // El aviso ya se ha ido solo: REAL GPS hace lo mismo que su botón.
+  expect(screen.queryByText('Así es la ruta desde Vitoria-Gasteiz')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await sendFix(-5.35, 36.17)
+  await wait(2_000)
+  expect(osrmUrls.at(-1)).toContain('/driving/-5.35,36.17;-5.6044,36.013?')
+  expect(screen.getAllByText('Ubicación actual → Tarifa').length).toBeGreaterThan(0)
 })
 
 test('cerrar mientras busca el GPS cancela el viaje', async () => {

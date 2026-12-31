@@ -247,18 +247,18 @@
 .cockpit-vehicle-pin__bubble{position:relative;z-index:1;display:grid;place-items:center;width:44px;height:44px;border:2px solid #dff2ff;border-radius:50%;background:linear-gradient(145deg,#2798ff,#0754a1);box-shadow:inset 0 0 0 3px #07182a88;transition:opacity .18s ease,transform .18s ease}
 .cockpit-vehicle-pin__bubble img{width:19px;height:34px;object-fit:contain}
 .cockpit-vehicle-pin__tip{width:15px;height:15px;margin-top:-9px;border-right:2px solid #dff2ff;border-bottom:2px solid #dff2ff;background:#0754a1;transform:rotate(45deg);transition:opacity .18s ease}
-/* 160 px es la medida de partida: el tamaño según el carril y el ángulo los pone animateDriveMap. */
-.cockpit-vehicle-pin__close-car{position:absolute;bottom:0;left:50%;width:160px;height:160px;margin-left:-80px;opacity:0;transform-origin:center;transition:opacity .18s ease}
+/* La medida de partida del coche elegido la pone CockpitMap; el tamaño según el carril y el ángulo, animateDriveMap. */
+.cockpit-vehicle-pin__close-car{--car-frame:160px;--car-longer:0px;position:absolute;bottom:0;left:50%;width:var(--car-frame);height:var(--car-frame);margin-left:calc(var(--car-frame)/-2);opacity:0;transform-origin:center;transition:opacity .18s ease}
 /* Las dos vistas del coche se suman al fundirse: así no se transparenta a mitad de un giro. */
 .cockpit-vehicle-pin__body{position:absolute;top:0;left:0;width:100%;height:100%;transform-origin:0 0}
 .cockpit-vehicle-pin__ground{position:absolute;inset:0}
-.cockpit-vehicle-pin__shadow{position:absolute;top:50%;left:50%;width:50px;height:124px;margin:-60px 0 0 -23px;border-radius:14px;background:#0009;box-shadow:0 0 9px 7px #0009}
+.cockpit-vehicle-pin__shadow{position:absolute;top:50%;left:50%;width:50px;height:calc(124px + 2*var(--car-longer));margin:calc(-60px - var(--car-longer)) 0 0 -23px;border-radius:14px;background:#0009;box-shadow:0 0 9px 7px #0009}
 .cockpit-vehicle-pin.is-close{filter:none}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__bubble,.cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__tip{opacity:0}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__bubble{transform:scale(.7)}
 .cockpit-vehicle-pin.is-close .cockpit-vehicle-pin__close-car{opacity:1}
 /* Los faros alumbran el suelo por delante del morro, hacia donde apunta el coche. */
-.cockpit-vehicle-pin__beam{position:absolute;bottom:50%;left:50%;display:none;width:250px;height:620px;margin-left:-125px;background:linear-gradient(0deg,#fff1ae00 8.4%,#fff4c4c4 11%,#fff1ae70 42%,#fff1ae00 98%);clip-path:polygon(39.4% 90.3%,60.6% 90.3%,100% 0,0 0);transform-origin:50% 100%}
+.cockpit-vehicle-pin__beam{position:absolute;bottom:calc(50% + var(--car-longer));left:50%;display:none;width:250px;height:620px;margin-left:-125px;background:linear-gradient(0deg,#fff1ae00 8.4%,#fff4c4c4 11%,#fff1ae70 42%,#fff1ae00 98%);clip-path:polygon(39.4% 90.3%,60.6% 90.3%,100% 0,0 0);transform-origin:50% 100%}
 .cockpit-map-wrap--night .cockpit-vehicle-pin__beam{display:block}
 
 /* ---------- Dentro del coche ----------
@@ -437,6 +437,18 @@
 .cockpit-filters .cockpit-select span{position:absolute;overflow:hidden;width:1px;height:1px;clip-path:inset(50%)}
 .cockpit-select--row{grid-template-columns:minmax(0,1fr) minmax(0,190px);align-items:center;gap:12px;min-height:60px;padding:5px 8px 5px 14px;border-radius:16px;background:var(--surface-2)}
 .cockpit-select--row span{color:var(--text);font-size:15px}
+/* Dos tarjetas grandes: se toca la foto o el nombre. */
+.cockpit-cars{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;min-width:0;margin:0;padding:0;border:0}
+.cockpit-cars legend{padding:0 0 8px;color:var(--muted);font-size:13px;font-weight:600}
+.cockpit-cars label{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:4px 10px;padding:8px 12px 10px;border:2px solid transparent;border-radius:16px;background:var(--surface-2);cursor:pointer}
+.cockpit-cars label:hover{background:var(--surface-3)}
+.cockpit-cars label:has(:checked){border-color:var(--accent-graphic);background:var(--accent-soft)}
+.cockpit-cars label:has(:focus-visible){outline:2px solid var(--accent-graphic);outline-offset:2px}
+.cockpit-cars img{grid-column:1/-1;width:100%;height:92px;object-fit:contain}
+.cockpit-cars input{width:22px;height:22px;margin:0;outline:0;accent-color:var(--accent-graphic)}
+.cockpit-cars strong,.cockpit-cars small{display:block;line-height:1.25}
+.cockpit-cars strong{font-size:16px;font-weight:700}
+.cockpit-cars small{color:var(--muted);font-size:13px}
 .cockpit-switch{display:flex;align-items:center;gap:14px;width:100%;min-height:60px;padding:8px 14px;border:0;border-radius:16px;background:var(--surface-2);color:var(--text);text-align:left}
 .cockpit-switch:hover{background:var(--surface-3)}
 .cockpit-switch span{display:grid;flex:1;gap:2px;min-width:0}
@@ -464,6 +476,15 @@
 .cockpit-place-search .cockpit-button{width:auto;height:52px;padding:0 20px}
 .cockpit-dialog__section{margin:4px 0 -4px;color:var(--muted);font-size:13px;font-weight:600}
 .cockpit-dialog p.cockpit-dialog__source{font-size:12px;text-align:center}
+.cockpit-legs{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);align-items:center;gap:8px}
+.cockpit-legs>.cockpit-icon{color:var(--muted)}
+.cockpit-legs button{display:flex;align-items:center;gap:12px;min-width:0;min-height:62px;padding:8px 14px;border:2px solid var(--line);border-radius:16px;background:var(--surface);color:var(--text);text-align:left;transition:background-color .15s ease,border-color .15s ease}
+.cockpit-legs button:hover:not(:disabled){background:var(--surface-2)}
+.cockpit-legs button[aria-pressed=true]{border-color:var(--accent-graphic);background:var(--accent-soft)}
+.cockpit-legs button .cockpit-icon{flex:none;color:var(--accent-text)}
+.cockpit-legs span{display:grid;flex:1;min-width:0}
+.cockpit-legs small{color:var(--muted);font-size:13px;line-height:1.3}
+.cockpit-legs strong{overflow:hidden;font-size:16px;font-weight:700;text-overflow:ellipsis;white-space:nowrap}
 .cockpit-places{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .cockpit-places--list{grid-template-columns:minmax(0,1fr)}
 .cockpit-place{display:flex;align-items:center;gap:12px;width:100%;min-width:0;min-height:62px;padding:8px 14px;border:0;border-radius:16px;background:var(--surface-2);color:var(--text);text-align:left;transition:background-color .15s ease,transform .1s ease}
@@ -529,7 +550,7 @@
   .cockpit-side-menu__section h2{padding:2px 12px 4px}
   .cockpit-side-menu__item{min-height:49px;padding:3px 12px}
   .cockpit-side-menu__copy strong{font-size:14px}
-  .cockpit-place{min-height:50px;padding:4px 14px}
+  .cockpit-place,.cockpit-legs button{min-height:50px;padding:4px 14px}
   .cockpit-place span{gap:0}
 }
 

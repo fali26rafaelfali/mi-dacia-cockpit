@@ -21,6 +21,7 @@ import { RefuelsDialog } from './components/RefuelsDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { TripDialog, type TollsAhead } from './components/TripDialog'
 import { TripNotice } from './components/TripNotice'
+import { CARS } from './core/cars'
 import { fileStamp, formatKm } from './core/format'
 import { cockpitStorage } from './core/storage'
 import type { CockpitSettings, Destination, FuelStation, Places, TrackPoint, UnfinishedTrip } from './core/types'
@@ -95,6 +96,8 @@ function App() {
   /** Avisos sobre el mapa: se ha seguido solo, y se ha guardado el aparcamiento. */
   const [resumedNotice, setResumedNotice] = useState(auto)
   const [parkedNotice, setParkedNotice] = useState(false)
+  /** La ruta que se mira sale de otro sitio, y si aún se avisa de ello: el coche no está allí. */
+  const [planned, setPlanned] = useState<{ notice: boolean } | null>(null)
   /** El destino del que ya se ha avisado de sus peajes. */
   const [tollsSeenFor, setTollsSeenFor] = useState<Destination | null>(null)
   const [rain, setRain] = useState<RainAhead | null>(null)
@@ -421,10 +424,12 @@ function App() {
     }
   }
 
-  const chooseRoute = (from: Destination, to: Destination) => requestRoute({ from: from.coordinate, to, stops: [] }, () => {
+  const chooseRoute = (from: Destination, to: Destination, mode: 'demo' | 'real') => requestRoute({ from: from.coordinate, to, stops: [] }, () => {
     demo.reset()
     demoMaxSpeedRef.current = 0
-    if (driveMode === 'real') real.play()
+    if (driveMode === 'real' && mode === 'real') real.play()
+    setDriveMode(mode)
+    setPlanned(mode === 'demo' ? { notice: true } : null)
     setDestination(to)
     setRouteLabels({ from: from.label, to: to.label })
     savePlaces(rememberDestination(places, to, Date.now()))
@@ -473,9 +478,14 @@ function App() {
     return false
   })
 
-  /** Salir de donde está el coche es ponerse a conducir: la demo solo se queda si se elige otra salida. */
-  const goFromHere = async (here: Coordinate, to: Destination) => {
-    await chooseRoute({ label: 'Ubicación actual', coordinate: here }, to)
+  /** Salir de donde está el coche es ponerse a conducir. */
+  const goFromHere = (here: Coordinate, to: Destination) => chooseRoute({ label: 'Ubicación actual', coordinate: here }, to, 'real')
+  /** Desde otra salida la ruta es para verla: con el GPS, al no estar allí, se cambiaba sola por otra desde el coche. */
+  const planRoute = (from: Destination, to: Destination) => chooseRoute(from, to, 'demo')
+  /** Del plan a la carretera: al mismo destino, desde donde está el coche. */
+  const startPlanned = () => {
+    setPlanned(null)
+    setResuming(true)
     setDriveMode('real')
   }
   /** Sigue hacia donde se iba. El GPS arranca ya, para no perder kilómetros, y la ruta se pide en cuanto dé la posición. */
@@ -487,6 +497,7 @@ function App() {
     setDestination(to)
     setStops(pending)
     setResuming(true)
+    setPlanned(null)
     setDriveMode('real')
     setDialog(null)
   }
@@ -499,6 +510,7 @@ function App() {
     forgetTrip()
     setResumedNotice(false)
     setResuming(false)
+    setPlanned(null)
     setStops([])
     setDestination(DEMO_DESTINATION)
     setRouteLabels({ from: 'La Línea', to: 'San Roque' })
@@ -577,6 +589,7 @@ function App() {
   // Refleja si el bloqueo está concedido de verdad, no solo si se ha pedido.
   const wakeLabel = !wakeWanted ? 'Desactivada' : wakeLock.active ? 'Activada' : wakeLock.supported ? 'No concedida' : 'No compatible'
   const themeLabel = theme === 'dark' ? 'Oscuro' : theme === 'light' ? 'Claro' : 'Automático'
+  const car = CARS[settings.car]
   const closeDialog = () => setDialog(null)
   const stopsText = stops.length ? stops.length === 1 ? '1 parada' : `${stops.length} paradas` : undefined
   const packBytes = useMemo(() => dialog === 'trip' ? estimatePackBytes(route) : 0, [dialog, route])
@@ -602,7 +615,7 @@ function App() {
       { id: 'hud', label: 'Modo HUD', subtitle: 'Reflejar en el parabrisas', icon: 'windshield', state: hudMode ? 'Activado' : 'Normal', onSelect: () => setHudMode((active) => !active) },
     ] },
     { id: 'system', label: 'Sistema', items: [
-      { id: 'settings', label: 'Ajustes', subtitle: 'Voz, velocidad y combustible', icon: 'sliders', state: voiceEnabled ? undefined : 'Sin voz', onSelect: open('settings') },
+      { id: 'settings', label: 'Ajustes', subtitle: 'Coche, voz, velocidad y combustible', icon: 'sliders', state: voiceEnabled ? undefined : 'Sin voz', onSelect: open('settings') },
       { id: 'backup', label: 'Copia de seguridad', subtitle: 'Guardar o restaurar tus datos', icon: 'backup', state: backupDays === null ? undefined : 'Pendiente', onSelect: open('backup') },
       { id: 'sos', label: 'Emergencia (SOS)', subtitle: 'Mostrar ayuda y posición', icon: 'phone', danger: true, onSelect: open('sos') },
     ] },
@@ -610,10 +623,10 @@ function App() {
 
   return (
     <main className={hudMode ? 'cockpit-shell cockpit-shell--hud' : 'cockpit-shell'} data-theme={resolvedTheme}>
-      <Header time={clock} title="Mi Dacia" profileName="Sandero Stepway" connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)}>
+      <Header time={clock} title={`Mi ${car.brand}`} profileName={car.model} connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)}>
         <div className="cockpit-segmented cockpit-drive-mode" role="group" aria-label="Modo de conducción">
           <button className={driveMode === 'demo' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'demo'} onClick={() => setDriveMode('demo')}>DEMO</button>
-          <button className={driveMode === 'real' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'real'} onClick={() => setDriveMode('real')}>REAL GPS</button>
+          <button className={driveMode === 'real' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'real'} onClick={planned ? startPlanned : () => setDriveMode('real')}>REAL GPS</button>
         </div>
         <StatusStrip items={[
           ...(driveMode === 'real' ? [{ id: 'gps', label: 'GPS', value: real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: 'locate' as const }] : []),
@@ -641,10 +654,11 @@ function App() {
           </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM}
+          <CockpitMap carId={settings.car} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM}
             dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} then={guidance.approachingTurn ? getThenInstruction(route, navigation) : null} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={shownLabels.to} stops={stopsText} onTripClick={() => setDialog('trip')} arrivalTime={arrivalTime} remainingKm={remainingKm} headingDeg={drive.telemetry.bearingDeg} />
           {resumedNotice && chosen ? <TripNotice key="resumed" icon="route" title={`Seguimos hacia ${destination.label}`} detail="Si no oyes la voz, toca la pantalla una vez" seconds={20} action={{ label: 'Dejar el viaje', onClick: leaveTrip }} onDismiss={() => setResumedNotice(false)} />
+            : planned?.notice ? <TripNotice key="planned" icon="route" title={`Así es la ruta desde ${routeLabels.from}`} detail="Es para verla antes de ir: tú no estás allí" seconds={30} action={{ label: 'Salir de donde estoy', onClick: startPlanned }} onDismiss={() => setPlanned({ notice: false })} />
             : hasTolls && onRoute && tollsSeenFor !== destination ? <TripNotice key="tolls" icon="toll" title={settings.avoidTolls ? 'Esta ruta sigue teniendo peaje' : 'Esta ruta tiene peaje'} detail={describeTolls(pendingTolls)} seconds={25} action={settings.avoidTolls ? undefined : { label: 'Evitar peajes', onClick: () => {
               setTollsSeenFor(destination)
               // Si la ruta nueva también tiene, hay que decirlo.
@@ -659,7 +673,7 @@ function App() {
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />
           <div className="cockpit-tab-content" id={`cockpit-panel-${tab}`} role="tabpanel" aria-labelledby={`cockpit-tab-${tab}`}>
-            {tab === 'drive' && <VehicleStatus journey={{ destination: shownLabels.to, remainingKm: onRoute ? remainingKm : null, progress: drive.telemetry.progress, elapsedS: drive.telemetry.elapsedS, averageKmh, altitudeM }} dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} alerts={alerts.map(({ kind, label, text, level }) => ({ id: kind, title: label, description: text, level: level === 'overdue' ? 'critical' : 'warning' }))} onAlertsClick={() => setDialog('maintenance')} backupDays={backupDays} onBackupClick={() => setDialog('backup')} />}
+            {tab === 'drive' && <VehicleStatus car={settings.car} journey={{ destination: shownLabels.to, remainingKm: onRoute ? remainingKm : null, progress: drive.telemetry.progress, elapsedS: drive.telemetry.elapsedS, averageKmh, altitudeM }} dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} alerts={alerts.map(({ kind, label, text, level }) => ({ id: kind, title: label, description: text, level: level === 'overdue' ? 'critical' : 'warning' }))} onAlertsClick={() => setDialog('maintenance')} backupDays={backupDays} onBackupClick={() => setDialog('backup')} />}
             {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: driveMode === 'real' ? real.maxSpeedKph : demoMaxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : measuredConsumption ?? 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : tripKm * (measuredConsumption ?? 0) / 100 * lastFuelPrice, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
             {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
           </div>
@@ -667,9 +681,9 @@ function App() {
         </aside>
         {business && <BusinessCard key={business.id} business={business} from={driveMode === 'demo' || real.hasFix ? drive.telemetry.coordinate : null} lastKnown={driveMode === 'real' ? real.lastFix : null} onGo={goFromHere} onStop={onStop} onClose={() => setBusiness(null)} />}
       </section>
-      <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName="Sandero Stepway" />
+      <SideMenu open={menuOpen} onClose={() => setMenuOpen(false)} sections={menuSections} vehicleName={`${car.brand} ${car.model}`} />
       {dialog === 'resume' && unfinished && <ResumeDialog destination={unfinished} onResume={() => resumeTrip(unfinished)} onDiscard={forgetTrip} />}
-      {(dialog === 'route' || dialog === 'stop') && <RoutePlanner key={dialog} initialView={dialog === 'stop' ? 'stop' : 'go'} onStop={onStop} onListening={(listening) => { listeningRef.current = listening; if (listening) stopSpeaking() }} places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={goFromHere} onRoute={chooseRoute} onClose={closeDialog} />}
+      {(dialog === 'route' || dialog === 'stop') && <RoutePlanner key={dialog} initialView={dialog === 'stop' ? 'stop' : 'go'} onStop={onStop} onListening={(listening) => { listeningRef.current = listening; if (listening) stopSpeaking() }} places={places} onPlacesChange={savePlaces} lastKnown={driveMode === 'real' ? real.lastFix : null} near={drive.telemetry.coordinate} onGoFromHere={goFromHere} onRoute={planRoute} onClose={closeDialog} />}
       {dialog === 'trip' && <TripDialog chosen={chosen} destination={destination} arrivalTime={arrivalTime} remainingKm={onRoute ? remainingKm : null}
         stops={stops.map((place, index) => ({ place, distanceM: onRoute && distances[index] !== undefined ? Math.max(0, distances[index] - drive.telemetry.distanceM) : null }))} onAddStop={open('stop')} onRemoveStop={(index) => replan(stops.toSpliced(index, 1))}
         tolls={shownTolls} avoidTolls={settings.avoidTolls} onAvoidTolls={changeAvoidTolls} message={message}
@@ -681,7 +695,7 @@ function App() {
       {dialog === 'history' && <TripHistoryDialog current={recordingInfo} currentTrip={recordedSince && real.tripM > 0 ? { startedAt: recordedSince, tripM: real.tripM, elapsedS: real.telemetry.elapsedS } : null} refuels={refuels} now={clock.getTime()} onDownloadCurrent={currentTrack().length ? () => downloadTrack(currentTrack(), real.tripM) : undefined} onDownload={(trip) => downloadTrack(decodeTrack(trip.track), trip.tripM)} onClose={closeDialog} />}
       {dialog === 'refuels' && <RefuelsDialog fuel={settings.fuelType} onChange={setRefuels} onClose={closeDialog} />}
       {dialog === 'maintenance' && <MaintenanceDialog refuels={refuels} onChange={setMaintenance} onClose={closeDialog} />}
-      {dialog === 'faults' && <FaultCodesDialog onClose={closeDialog} />}
+      {dialog === 'faults' && <FaultCodesDialog car={settings.car} onClose={closeDialog} />}
       {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} onAvoidTolls={(avoid) => { void quietlyAvoidTolls(avoid) }} voiceSupported={synthesisSupported || recordedVoice !== null} recordedVoice={recordedVoice} onTestVoice={() => { say(VOICE_TEST) }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} onClose={closeDialog} />}
       {dialog === 'backup' && <BackupDialog lastBackupAt={lastBackupAt} onSave={exportBackup} onRestore={() => setDialog('restore')} onClose={closeDialog} />}
       {dialog === 'restore' && <RestoreDialog onRestored={reloadSaved} onClose={closeDialog} />}

@@ -1,9 +1,19 @@
 import { SPEED_WARNING_RANGE } from '../../core/storage'
 import { RECORDED_FAR_M, RECORDED_NEAR_M, recordedGuidance } from '../map/navigation'
+import type { RainAhead } from '../map/routeWeather'
 import type { RouteManeuver } from '../map/types'
 
 export const VOICE_TEST = 'La voz funciona. Así sonarán las indicaciones.'
 export const townPhrase = (town: string) => `Circulas por ${town}`
+export const TOLL_PHRASE = 'Esta ruta tiene peajes'
+const RAIN_KM = [2, 3, 5, 10, 15, 20]
+const sayRain = (snow: boolean, km: number | null) => `Puede ${snow ? 'nevar' : 'llover'} ${km === null ? 'muy cerca' : `en unos ${km} kilómetros`}`
+/** Es una previsión: puede que no llueva. Null si queda tan lejos que aún no hace falta decirlo. */
+export function rainPhrase({ distanceM, snow }: RainAhead): string | null {
+  const km = distanceM / 1000
+  if (km > 22.5) return null
+  return sayRain(snow, km < 1.5 ? null : RAIN_KM.reduce((best, candidate) => Math.abs(candidate - km) < Math.abs(best - km) ? candidate : best))
+}
 export const speedPhrase = (kph: number) => `Has pasado de ${kph} kilómetros por hora`
 
 /** Los demás pueblos los dice la voz de la tablet. */
@@ -22,6 +32,7 @@ const TOWNS = [
 
 const maneuver = (type: string, modifier = 'straight', exit?: number): RouteManeuver => ({ type, modifier, exit, roadName: '', distanceM: 0, coordinate: [0, 0] })
 const ARRIVAL = maneuver('arrive')
+const STOP = maneuver('waypoint')
 const TURNS = [
   maneuver('turn', 'left'), maneuver('turn', 'right'), maneuver('turn', 'slight left'), maneuver('turn', 'slight right'), maneuver('turn'), maneuver('turn', 'uturn'),
   maneuver('fork', 'left'), maneuver('fork', 'right'), maneuver('off ramp', 'left'), maneuver('off ramp', 'right'), maneuver('merge'),
@@ -32,10 +43,12 @@ const TURNS = [
 export function phrasesToRecord(): string[] {
   const speeds = Array.from({ length: (SPEED_WARNING_RANGE.max - SPEED_WARNING_RANGE.min) / 5 + 1 }, (_, step) => SPEED_WARNING_RANGE.min + step * 5)
   return [...new Set([
-    ...[...TURNS, ARRIVAL].flatMap((turn) => [recordedGuidance('now', turn, 0), ...RECORDED_NEAR_M.map((distanceM) => recordedGuidance('near', turn, distanceM))]),
+    ...[...TURNS, ARRIVAL, STOP].flatMap((turn) => [recordedGuidance('now', turn, 0), ...RECORDED_NEAR_M.map((distanceM) => recordedGuidance('near', turn, distanceM))]),
     ...RECORDED_FAR_M.flatMap((distanceM) => [recordedGuidance('far', TURNS[0], distanceM), recordedGuidance('far', ARRIVAL, distanceM)]),
     ...speeds.map(speedPhrase),
     ...TOWNS.map(townPhrase),
     VOICE_TEST,
+    TOLL_PHRASE,
+    ...[false, true].flatMap((snow) => [null, ...RAIN_KM].map((km) => sayRain(snow, km))),
   ])]
 }

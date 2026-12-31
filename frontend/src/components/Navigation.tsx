@@ -90,6 +90,16 @@ export function QuickActions({ actions }: { actions: QuickAction[] }) {
   )
 }
 
+/** Lo único que se puede tocar en marcha, y en grande. */
+export function MovingActions({ onVoice, onSos }: { onVoice: () => void; onSos: () => void }) {
+  return (
+    <nav className="cockpit-quick-actions cockpit-quick-actions--moving" aria-label="Acciones en marcha" data-on-the-move>
+      <button type="button" onClick={onVoice}><Icon name="mic" size={28} /><span>Decir destino</span></button>
+      <button type="button" onClick={onSos}><Icon name="phone" size={28} /><span>SOS</span></button>
+    </nav>
+  )
+}
+
 export interface SideMenuItem {
   id: string
   label: string

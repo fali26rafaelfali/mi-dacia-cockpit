@@ -141,6 +141,8 @@ export interface DriveHudProps {
   arrow: string
   /** El giro que viene justo después de este. */
   then?: ThenInstruction | null
+  /** Un radar o una zona de bajas emisiones que está al llegar. */
+  roadAlert?: { icon: IconName; title: string; detail?: string } | null
   destination: string
   /** «1 parada», si las hay antes de llegar. */
   stops?: string
@@ -164,7 +166,7 @@ const laneIcon = (indications: string[]): IconName => {
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
 const compassPoint = (degrees: number) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8]
 
-export function DriveHud({ notice, instruction, distanceLabel, arrow, then, destination, stops, arrivalTime, remainingKm, headingDeg, lanes = [], onTripClick }: DriveHudProps) {
+export function DriveHud({ notice, instruction, distanceLabel, arrow, then, roadAlert, destination, stops, arrivalTime, remainingKm, headingDeg, lanes = [], onTripClick }: DriveHudProps) {
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
       <div className={notice ? 'cockpit-turn cockpit-turn--notice' : 'cockpit-turn'}>
@@ -174,6 +176,7 @@ export function DriveHud({ notice, instruction, distanceLabel, arrow, then, dest
           {lanes.map((lane, index) => <span className={lane.valid ? 'is-valid' : ''} key={`${lane.indications.join('-')}-${index}`}><Icon name={laneIcon(lane.indications)} size={20} /></span>)}
         </div>}
         {!notice && then && <p className="cockpit-turn__then"><span>Luego</span><Icon name={ARROW_ICONS[then.arrow] ?? 'straight'} size={22} /><strong>{then.text}</strong><span>a {then.distance}</span></p>}
+        {roadAlert && <p className="cockpit-turn__alert"><Icon name={roadAlert.icon} size={24} /><strong>{roadAlert.title}</strong>{roadAlert.detail && <span>{roadAlert.detail}</span>}</p>}
       </div>
       <button type="button" className="cockpit-eta" title="Paradas, peajes y hora de llegada" onClick={onTripClick}>
         <span><small>Llegada</small><strong>{arrivalTime}</strong></span>

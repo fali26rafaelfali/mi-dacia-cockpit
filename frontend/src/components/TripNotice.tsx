@@ -18,7 +18,7 @@ export function TripNotice({ icon, title, detail, action, seconds, onDismiss }: 
     return () => window.clearTimeout(timer)
   }, [seconds])
   return (
-    <section className="cockpit-notice" role="status">
+    <section className="cockpit-notice" role="status" data-on-the-move>
       <Icon name={icon} size={24} />
       <p><strong>{title}</strong>{detail && <small>{detail}</small>}</p>
       {action && <button type="button" className="cockpit-button" onClick={action.onClick}>{action.label}</button>}

@@ -6,9 +6,9 @@ import { distanceBetween } from '../features/map/route'
 import type { Coordinate } from '../features/map/types'
 import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../features/places/goThere'
 import { FIXED_NAMES, isSamePlace, isSameSearch, MAX_SEARCHES, MAX_TOWNS, SEARCHES, setFixedPlace, TOWNS, type FixedPlace } from '../features/places/places'
-import { isOnlySimilar, searchBackup } from '../features/places/backup'
-import { CAPITALS, capitalOf } from '../features/places/capitals'
-import { missingNumber, searchPlaces, SERVICE_KINDS } from '../features/places/search'
+import { CAPITALS } from '../features/places/capitals'
+import { findPlaces, isRepeated } from '../features/places/findPlaces'
+import { missingNumber, SERVICE_KINDS } from '../features/places/search'
 import { canSuggest, fitsQuery, SUGGEST_AFTER_MS, suggestPlaces } from '../features/places/suggest'
 import { spokenDestination } from '../features/voice/dictation'
 import { useDictation } from '../hooks/useDictation'
@@ -24,9 +24,6 @@ const MAX_SHOWN = 8
 const MIN_SEARCH_LETTERS = 3
 const MAX_SEARCH_LETTERS = 24
 
-/** El mismo sitio viene de lo guardado y del buscador, con el punto algo cambiado y a veces sin dirección. */
-const isRepeated = (a: Destination, b: Destination) => isSamePlace(a, b)
-  || (a.label === b.label && (a.address === b.address || !a.address || !b.address || CAPITALS.includes(a) || CAPITALS.includes(b)) && distanceBetween(a.coordinate, b.coordinate) < 3_000)
 const placeKey = ({ label, coordinate }: Destination) => `${label}|${coordinate.join(',')}`
 
 /** Enciende el GPS al abrir la ventana, si ya hay permiso: al elegir destino no hay que esperar a que coja señal. */
@@ -201,13 +198,8 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
     requestRef.current = controller
     setSearching(true)
     try {
-      let failure: unknown = null
-      const mapped = await searchPlaces(text, near, controller.signal).catch((reason: unknown) => { failure = reason; return [] })
-      const found = mapped.length ? mapped : await searchBackup(text, near, controller.signal)
-      const capital = suggests && capitalOf(text)
-      const places = capital ? [capital, ...found.filter((place) => !isRepeated(capital, place))] : found
-      if (failure && !places.length) throw failure
-      if (!controller.signal.aborted) setFound({ query: text, places, similar: !mapped.length && !capital && isOnlySimilar(text, places) })
+      const result = await findPlaces(text, near, controller.signal, suggests)
+      if (!controller.signal.aborted) setFound({ query: text, ...result })
     } catch {
       if (controller.signal.aborted) return
       setFound(null)

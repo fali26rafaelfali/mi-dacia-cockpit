@@ -444,7 +444,7 @@ const captureSpeech = () => {
   vi.stubGlobal('speechSynthesis', { speak: ({ text }: { text: string }) => { spoken.push(text) }, cancel: () => undefined, getVoices: () => [] })
   return spoken
 }
-const write = (label: string, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
+const write = (label: string | RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } })
 const dialogText = () => screen.getByRole('dialog').textContent
 
 test('el menú tiene 15 opciones y ninguna es solo un aviso', async () => {
@@ -799,7 +799,7 @@ test('se guardan Casa y Trabajo, se recuerdan al volver y se pueden borrar', asy
   await wait(100)
   openRoutes()
   expect(screen.getByRole('button', { name: /^Casa/ }).textContent).toContain('Portal inventado')
-  fireEvent.click(screen.getByRole('button', { name: 'Editar destinos y pueblos' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Editar estos botones' }))
   fireEvent.click(screen.getByRole('button', { name: 'Borrar Casa' }))
   expect(savedPlaces().home).toBeNull()
   expect(savedPlaces().work).not.toBeNull()
@@ -813,7 +813,7 @@ test('los pueblos con botón se quitan, se añaden y se recuerdan', async () => 
   openRoutes()
   const usual = towns()
   expect(usual).toContain('Estepona')
-  click('Editar destinos y pueblos')
+  click('Editar estos botones')
   click('Quitar el pueblo Estepona')
   expect(screen.getByRole('status').textContent).toBe('Pueblo quitado: Estepona.')
   click('Añadir un pueblo')
@@ -831,11 +831,56 @@ test('los pueblos con botón se quitan, se añaden y se recuerdan', async () => 
   await wait(100)
   openRoutes()
   expect(towns()).toEqual(changed)
-  click('Editar destinos y pueblos')
+  click('Editar estos botones')
   click('Los de siempre')
   click('Volver')
   expect(towns()).toEqual(usual)
   expect(savedPlaces().towns).toBeUndefined()
+})
+
+test('los botones de buscar cerca se quitan, se añaden y se recuerdan', async () => {
+  const first = render(<App />)
+  await wait(100)
+  const nearby = () => [...screen.queryByRole('group', { name: 'Cerca de aquí' })?.querySelectorAll('button') ?? []].map(({ textContent }) => textContent)
+  const click = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+  const add = (text: string) => { write(/^O escribe otra cosa/, text); click('Añadir') }
+  openRoutes()
+  const usual = nearby()
+  expect(usual).toEqual(['Gasolinera', 'Farmacia', 'Supermercado', 'Aparcamiento', 'Cajero', 'Taller'])
+  click('Editar estos botones')
+  click('Quitar Cajero')
+  expect(screen.getByRole('status').textContent).toBe('Botón quitado: Cajero.')
+  click('Añadir otro')
+  // Se ofrece lo que la app sabe buscar por lo que es, menos lo que ya está.
+  expect(screen.getByRole('button', { name: 'Añadir Cajero' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Añadir Farmacia' })).toBeNull()
+  add(' a ')
+  expect(screen.getByRole('alert').textContent).toBe('Escribe al menos tres letras.')
+  add('farmacia')
+  expect(screen.getByRole('alert').textContent).toBe('Farmacia ya tiene su botón.')
+  click('Añadir Punto de recarga')
+  click('Añadir otro')
+  add('  mercadona ')
+  expect(screen.getByRole('status').textContent).toBe('Botón añadido: Mercadona.')
+  const changed = ['Gasolinera', 'Farmacia', 'Supermercado', 'Aparcamiento', 'Taller', 'Punto de recarga', 'Mercadona']
+  first.unmount()
+
+  render(<App />)
+  await wait(100)
+  openRoutes()
+  expect(nearby()).toEqual(changed)
+  click('Añadir parada')
+  expect(nearby()).toEqual(changed)
+  click('Volver')
+  click('Editar estos botones')
+  changed.forEach((name) => click(`Quitar ${name}`))
+  click('Volver')
+  expect(nearby()).toEqual([])
+  click('Editar estos botones')
+  click('Los de siempre')
+  click('Volver')
+  expect(nearby()).toEqual(usual)
+  expect(savedPlaces().searches).toBeUndefined()
 })
 
 test('sin GPS lo dice, deja elegir otra salida y no cambia de modo', async () => {

@@ -6,6 +6,7 @@ import { distanceBetween } from '../features/map/route'
 import type { Coordinate } from '../features/map/types'
 import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../features/places/goThere'
 import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
+import { isOnlySimilar, searchBackup } from '../features/places/backup'
 import { missingNumber, searchPlaces } from '../features/places/search'
 import { canSuggest, fitsQuery, SUGGEST_AFTER_MS, suggestPlaces } from '../features/places/suggest'
 import { spokenDestination } from '../features/voice/dictation'
@@ -101,7 +102,7 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   const inputRef = useRef<HTMLInputElement>(null)
   const requestRef = useRef<AbortController | null>(null)
   const [query, setQuery] = useState('')
-  const [found, setFound] = useState<{ query: string; places: Destination[] } | null>(null)
+  const [found, setFound] = useState<{ query: string; places: Destination[]; similar: boolean } | null>(null)
   const [suggested, setSuggested] = useState<Destination[]>([])
   const [searching, setSearching] = useState(false)
   const [error, setError] = useState('')
@@ -135,8 +136,11 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
     requestRef.current = controller
     setSearching(true)
     try {
-      const places = await searchPlaces(text, near, controller.signal)
-      if (!controller.signal.aborted) setFound({ query: text, places })
+      let failure: unknown = null
+      const mapped = await searchPlaces(text, near, controller.signal).catch((reason: unknown) => { failure = reason; return [] })
+      const places = mapped.length ? mapped : await searchBackup(text, near, controller.signal)
+      if (failure && !places.length) throw failure
+      if (!controller.signal.aborted) setFound({ query: text, places, similar: !mapped.length && isOnlySimilar(text, places) })
     } catch {
       if (controller.signal.aborted) return
       setFound(null)
@@ -188,6 +192,7 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
     {found ? <>
       <p className="cockpit-dialog__note" role="status">
         {!found.places.length ? `No aparece «${found.query}». Prueba con la calle y el pueblo, sin abreviaturas.`
+          : found.similar ? 'Con ese nombre exacto no aparece. Esto es lo más parecido: mira que sea el que buscas.'
           : missing ? `Ningún resultado lleva el número ${missing}: elige la calle o el sitio más parecido.`
           : found.places.length === 1 ? '1 resultado.' : `${found.places.length} resultados.`}
         {found.places.length > 0 && measureFrom && ' Distancias en línea recta.'}
@@ -358,7 +363,7 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
         </div>
         {back}
       </>}
-      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' || view === 'stop' ? 'Al hablar, el navegador suele mandar la voz a Google para entenderla · Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
+      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' || view === 'stop' ? 'Al hablar, el navegador suele mandar la voz a Google para entenderla · Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap y, si no aparece, CartoCiudad (© Instituto Geográfico Nacional) y Wikipedia · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
     </DialogFrame>
   )
 }

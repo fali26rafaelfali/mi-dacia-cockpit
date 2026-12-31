@@ -1,6 +1,7 @@
 import type { DiagnosticItem, StatusItem, SystemState, TripData, VehicleAlert } from './cockpit.types'
 import { decimal } from '../core/format'
 import { Car3D } from '../features/map/Car3D'
+import type { ThenInstruction } from '../features/map/navigation'
 import type { RouteLane } from '../features/map/types'
 import { ARROW_ICONS } from './arrowIcons'
 import { Icon, type IconName } from './Icon'
@@ -33,6 +34,9 @@ export interface VehicleStatusProps {
   tirePressureBar?: number[]
   alerts?: VehicleAlert[]
   onAlertsClick?: () => void
+  /** Días que llevan los datos sin copia de seguridad, si toca avisar. No es un aviso del coche. */
+  backupDays?: number | null
+  onBackupClick?: () => void
   coolantC?: number
   tripKm?: number
 }
@@ -45,6 +49,8 @@ export function VehicleStatus({
   tirePressureBar = [2.3, 2.3, 2.2, 2.2],
   alerts = [],
   onAlertsClick,
+  backupDays = null,
+  onBackupClick,
   coolantC,
   tripKm = 0,
 }: VehicleStatusProps) {
@@ -61,6 +67,9 @@ export function VehicleStatus({
       </div>
       {alerts.length > 0 && <button type="button" className={`cockpit-alert cockpit-alert--${alerts[0].level}`} onClick={onAlertsClick}>
         <Icon name="wrench" size={18} /><span><strong>{alerts[0].title}</strong> {alerts[0].description}</span>{alerts.length > 1 && <b>+{alerts.length - 1}</b>}<Icon name="chevron" size={16} />
+      </button>}
+      {backupDays !== null && <button type="button" className="cockpit-alert" onClick={onBackupClick}>
+        <Icon name="backup" size={18} /><span><strong>Copia de seguridad</strong> {backupDays} días de datos sin guardar</span><Icon name="chevron" size={16} />
       </button>}
       <Car3D />
       <div className={fuel !== undefined && fuel < 15 ? 'cockpit-fuel cockpit-fuel--low' : 'cockpit-fuel'}>
@@ -89,9 +98,12 @@ export interface DriveHudProps {
   /** «En 40 metros», «Durante 2 kilómetros»… */
   distanceLabel: string
   arrow: string
+  /** El giro que viene justo después de este. */
+  then?: ThenInstruction | null
   destination: string
   arrivalTime: string
-  remainingKm: number
+  /** null mientras no se sabe. */
+  remainingKm: number | null
   headingDeg: number
   lanes?: RouteLane[]
 }
@@ -107,7 +119,7 @@ const laneIcon = (indications: string[]): IconName => {
 const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
 const compassPoint = (degrees: number) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8]
 
-export function DriveHud({ notice, instruction, distanceLabel, arrow, destination, arrivalTime, remainingKm, headingDeg, lanes = [] }: DriveHudProps) {
+export function DriveHud({ notice, instruction, distanceLabel, arrow, then, destination, arrivalTime, remainingKm, headingDeg, lanes = [] }: DriveHudProps) {
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
       <div className={notice ? 'cockpit-turn cockpit-turn--notice' : 'cockpit-turn'}>
@@ -116,10 +128,11 @@ export function DriveHud({ notice, instruction, distanceLabel, arrow, destinatio
         {!notice && lanes.length > 0 && <div className="cockpit-lanes" aria-label="Carriles recomendados">
           {lanes.map((lane, index) => <span className={lane.valid ? 'is-valid' : ''} key={`${lane.indications.join('-')}-${index}`}><Icon name={laneIcon(lane.indications)} size={20} /></span>)}
         </div>}
+        {!notice && then && <p className="cockpit-turn__then"><span>Luego</span><Icon name={ARROW_ICONS[then.arrow] ?? 'straight'} size={22} /><strong>{then.text}</strong><span>a {then.distance}</span></p>}
       </div>
       <div className="cockpit-eta">
         <span><small>Llegada</small><strong>{arrivalTime}</strong></span>
-        <span><small>Restantes</small><strong>{decimal(remainingKm)} km</strong></span>
+        <span><small>Restantes</small><strong>{remainingKm === null ? NO_DATA : `${decimal(remainingKm)} km`}</strong></span>
         <span><small>Destino</small><strong>{destination}</strong></span>
         <span><small>Rumbo</small><strong>{compassPoint(headingDeg)} {Math.round(headingDeg)}°</strong></span>
       </div>

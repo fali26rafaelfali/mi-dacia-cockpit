@@ -316,7 +316,7 @@ export function RoutePlanner({ places, onPlacesChange, lastKnown, near, onGoFrom
         </div>
         {back}
       </>}
-      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' ? 'Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap · Ruta: OSRM</p>}
+      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' ? 'Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
     </DialogFrame>
   )
 }

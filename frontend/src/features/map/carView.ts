@@ -1,9 +1,10 @@
+import { CARS, carImage, type CarId } from '../../core/cars'
 import { CAR_FRAMES, CAR_PITCH_DEG, carOnScreen, LANDSCAPE_PITCH_DEG, type CarView } from './followCamera'
 
-/** Lado en App.css del recuadro del coche, que abarca 4,7 m, y ancho de la carrocería dentro de él. */
-export const CAR_FRAME_PX = 160
-const FRAME_M = 4.7
-export const CAR_BODY_PX = CAR_FRAME_PX * 1.85 / FRAME_M
+/** Antes de ajustarlo al carril, 4,7 m del coche son 160 px. Lo mismo para todos: al lado de otro, cada uno se ve como es de grande. */
+export const carPx = (metres: number) => 160 * metres / 4.7
+/** Ancho del Dacia, que es el que se ajusta al carril. */
+export const CAR_BODY_PX = carPx(1.85)
 
 /**
  * El mapa normal y Paisaje tienen cada uno sus vistas, hechas con su inclinación. Con un solo juego, en Paisaje
@@ -12,14 +13,14 @@ export const CAR_BODY_PX = CAR_FRAME_PX * 1.85 / FRAME_M
 const VIEW_SETS = [{ pitchDeg: CAR_PITCH_DEG, suffix: '' }, { pitchDeg: LANDSCAPE_PITCH_DEG, suffix: '-paisaje' }]
 const LANDSCAPE_FROM_DEG = (CAR_PITCH_DEG + LANDSCAPE_PITCH_DEG) / 2
 
-interface Sheet { unit: number; file: string }
+interface Sheet { unit: number; name: string }
 /** Todas las vistas, cada 5°. */
-const ALL = { unit: 0, file: 'dacia-stepway-3d', columns: 9, rows: 8, tilePx: 320 }
+const ALL = { unit: 0, name: '3d', columns: 9, rows: 8, tilePx: 320 }
 /** Las de ir recto o girando hasta 25° a cada lado, al doble de resolución, para cuando se acerca el mapa. */
-const NEAR = { unit: 1, file: 'dacia-stepway-near', columns: 4, rows: 3, tilePx: 640 }
+const NEAR = { unit: 1, name: 'near', columns: 4, rows: 3, tilePx: 640 }
 const NEAR_REACH = 5
 /** A qué altura está cada punto de cada vista: el blanco son 1,8 m. */
-const HEIGHTS = { unit: 2, file: 'dacia-stepway-height', columns: 9, rows: 8 }
+const HEIGHTS = { unit: 2, name: 'height', columns: 9, rows: 8 }
 const HEIGHT_TOP_M = 1.8
 /** Para subir una imagen a la gráfica sin tocar las que se están usando. */
 const LOADING_UNIT = 3
@@ -44,7 +45,7 @@ void main() { gl_Position = vec4(gl_VertexID == 1 ? 3. : -1., gl_VertexID == 2 ?
 const FRAGMENT = `#version 300 es
 precision highp float;
 uniform sampler2D all, near, heights;
-uniform float side, bottom, mixing, eye;
+uniform float side, bottom, mixing, eye, frame;
 uniform vec2 drawn, shown, lean, lods;
 uniform vec2 turns[2], heightTiles[2];
 uniform vec3 tiles[2];
@@ -57,7 +58,7 @@ vec4 look(vec2 point, vec2 turn, vec2 heightTile, vec3 tile) {
     float ground = (point.y * (1. - height * shown.x / eye) - height * shown.y) / (shown.x - point.y * shown.y / eye);
     float across = point.x * (1. + (ground * shown.y - height * shown.x) / eye);
     vec2 seen = vec2(across * turn.x - ground * turn.y, (across * turn.y + ground * turn.x) * drawn.x + height * drawn.y);
-    at = clamp(vec2(.5 + seen.x / ${FRAME_M}, .5 - seen.y / ${FRAME_M}), .008, .992);
+    at = clamp(vec2(.5 + seen.x / frame, .5 - seen.y / frame), .008, .992);
     height = mix(height, texture(heights, (heightTile + at) / vec2(${HEIGHTS.columns}, ${HEIGHTS.rows})).r * ${HEIGHT_TOP_M}, .75);
   }
   return tile.z > .5
@@ -66,7 +67,7 @@ vec4 look(vec2 point, vec2 turn, vec2 heightTile, vec3 tile) {
 }
 
 void main() {
-  vec2 point = ((gl_FragCoord.xy - vec2(0., bottom)) / side - .5) * ${FRAME_M};
+  vec2 point = ((gl_FragCoord.xy - vec2(0., bottom)) / side - .5) * frame;
   point = vec2(point.x * lean.x - point.y * lean.y, point.x * lean.y + point.y * lean.x);
   color = mix(look(point, turns[0], heightTiles[0], tiles[0]), look(point, turns[1], heightTiles[1], tiles[1]), mixing);
 }`
@@ -111,6 +112,10 @@ function buildProgram(gl: WebGL2RenderingContext): WebGLProgram | null {
 export interface CarCanvas {
   /** Falso mientras cargan las vistas o si la tablet corta los gráficos: entonces hay que enseñar el círculo. */
   readonly ready: boolean
+  /** Lado del recuadro del coche en App.css, antes de ajustarlo al carril. */
+  readonly framePx: number
+  /** Pasa a dibujar otro. Suelta las vistas del de antes: los dos a la vez son mucha memoria para la tablet. */
+  setCar(car: CarId): void
   /** Avisa de que ha cambiado `ready` o de que han llegado las vistas nítidas. */
   onChange: (() => void) | null
   /** En píxeles reales de la pantalla: `sidePx` es el lado del recuadro y `eyePx`, lo que hay de la cámara al coche. */
@@ -119,7 +124,8 @@ export interface CarCanvas {
 }
 
 /** Dibuja el coche en su propio lienzo, desde cualquier lado y con la inclinación del mapa. */
-export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
+export function createCarCanvas(canvas: HTMLCanvasElement, first: CarId): CarCanvas {
+  let car = first
   const gl = canvas.getContext('webgl2', { depth: false, stencil: false, antialias: false })
   /** De cada juego de vistas, las imágenes ya cargadas y las pedidas. */
   const sets = VIEW_SETS.map(() => ({ textures: new Map<number, WebGLTexture>(), asked: new Set<number>() }))
@@ -141,7 +147,7 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
   const load = async (set: number, sheet: Sheet) => {
     const mine = life
     const image = new Image()
-    image.src = `${import.meta.env.BASE_URL}${sheet.file}${VIEW_SETS[set].suffix}.webp`
+    image.src = carImage(`${CARS[car].images.views}-${sheet.name}${VIEW_SETS[set].suffix}`)
     try {
       await image.decode()
     } catch {
@@ -171,6 +177,11 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
     void load(set, sheet)
   }
 
+  const askBoth = () => {
+    ask(using, ALL)
+    ask(using, HEIGHTS)
+  }
+
   const start = () => {
     const program = gl && buildProgram(gl)
     if (!program) return
@@ -183,12 +194,14 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
     gl.uniform1i(place('all'), ALL.unit)
     gl.uniform1i(place('near'), NEAR.unit)
     gl.uniform1i(place('heights'), HEIGHTS.unit)
-    ask(using, ALL)
-    ask(using, HEIGHTS)
+    askBoth()
   }
-  const forget = () => {
+  const unload = () => {
     life += 1
     sets.forEach((_, set) => drop(set))
+  }
+  const forget = () => {
+    unload()
     place = null
   }
   const lost = (event: Event) => {
@@ -200,7 +213,17 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
 
   const api: CarCanvas = {
     get ready() { return complete(using) },
+    get framePx() { return carPx(CARS[car].frameM) },
     onChange: null,
+    setCar(next) {
+      if (next === car) return
+      car = next
+      unload()
+      lastDrawn = ''
+      // Sin gráficos no hay dónde cargarlas: se piden al recuperarlos.
+      if (place) askBoth()
+      api.onChange?.()
+    },
     draw(relativeDeg, mapPitchDeg, sidePx, eyePx) {
       if (!gl || !place || !api.ready) return
       const side = Math.min(MAX_SIDE_PX, Math.max(16, Math.round(sidePx)))
@@ -213,7 +236,8 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
         using = wanted
         lastDrawn = ''
       }
-      const eyeM = eyePx / sidePx * FRAME_M
+      const { frameM } = CARS[car]
+      const eyeM = eyePx / sidePx * frameM
       const key = `${relativeDeg.toFixed(2)} ${mapPitchDeg.toFixed(2)} ${side} ${eyeM.toFixed(1)}`
       if (key === lastDrawn) return
       lastDrawn = key
@@ -235,6 +259,7 @@ export function createCarCanvas(canvas: HTMLCanvasElement): CarCanvas {
       gl.uniform1f(place('bottom'), canvas.height - side)
       gl.uniform1f(place('mixing'), mixing)
       gl.uniform1f(place('eye'), eyeM)
+      gl.uniform1f(place('frame'), frameM)
       gl.uniform2f(place('drawn'), ...direction(VIEW_SETS[using].pitchDeg))
       gl.uniform2f(place('shown'), ...direction(pitchDeg))
       gl.uniform2f(place('lean'), ...direction(leanDeg))

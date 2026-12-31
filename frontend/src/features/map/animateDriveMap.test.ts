@@ -64,7 +64,7 @@ function setup() {
   const onCloseChange = vi.fn()
   const onOverviewChange = vi.fn()
   const car = document.createElement('div')
-  const carCanvas = { ready: true, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number, eyePx: number) => void>() }
+  const carCanvas = { ready: true, framePx: 160, onChange: null as (() => void) | null, draw: vi.fn<(relativeDeg: number, mapPitchDeg: number, sidePx: number, eyePx: number) => void>() }
   const ground = document.createElement('div')
   const start = (with_: DriveRoute = route) => animateDriveMap({ map: map as unknown as MapLibreMap, marker, car, carCanvas, ground, pinCar: document.createElement('img'), route: with_, live, memory, onAwayChange, onOverviewChange, onCloseChange })
   const carAt = () => marker.setLngLat.mock.lastCall![0]

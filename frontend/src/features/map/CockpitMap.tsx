@@ -2,11 +2,12 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react
 import * as maplibregl from 'maplibre-gl'
 import type { Map as MapLibreMap } from 'maplibre-gl'
 import 'maplibre-gl/dist/maplibre-gl.css'
+import { CARS, carImage, type CarId } from '../../core/cars'
 import { DEMO_MAP_INITIAL_VIEW, OPENFREEMAP_LIBERTY } from '../demo/constants'
 import type { DriveRoute, DriveTelemetry } from './types'
 import { animateDriveMap, createVehicleMarker, type CameraMemory, type DriveCamera } from './animateDriveMap'
 import { Cabin, type DashReadings } from './Cabin'
-import { createCarCanvas, type CarCanvas } from './carView'
+import { carPx, createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
 import { installLandscape, keepRouteClear, putNamesOnGround } from './landscape'
@@ -41,7 +42,25 @@ function showOverview(map: MapLibreMap, route: DriveRoute) {
   map.fitBounds(bounds, { ...camera, pitch: Math.min(35, pitchForZoom(map.cameraForBounds(bounds, camera)?.zoom ?? 14)), duration: 0 })
 }
 
+interface VehicleParts {
+  marker: ReturnType<typeof createVehicleMarker>
+  car: HTMLElement
+  carCanvas: CarCanvas
+  ground: HTMLElement
+  pinCar: HTMLImageElement
+}
+
+/** Pone en el mapa el coche elegido, con el recuadro, la sombra y los faros a su medida. */
+function dressVehicle({ car, carCanvas, pinCar }: VehicleParts, id: CarId) {
+  const { images, lengthM } = CARS[id]
+  carCanvas.setCar(id)
+  car.style.setProperty('--car-frame', `${carCanvas.framePx}px`)
+  car.style.setProperty('--car-longer', `${carPx(lengthM - CARS.dacia.lengthM) / 2}px`)
+  pinCar.src = carImage(images.top)
+}
+
 interface CockpitMapProps {
+  carId: CarId
   route: DriveRoute
   telemetry: DriveTelemetry
   liveTelemetry: { current: DriveTelemetry }
@@ -60,11 +79,12 @@ interface CockpitMapProps {
   onAltitude?: (metres: number | null) => void
 }
 
-export function CockpitMap({ route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude }: CockpitMapProps) {
+export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude }: CockpitMapProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
-  const vehicleRef = useRef<{ marker: ReturnType<typeof createVehicleMarker>; car: HTMLElement; carCanvas: CarCanvas; ground: HTMLElement; pinCar: HTMLElement } | null>(null)
+  const vehicleRef = useRef<VehicleParts | null>(null)
+  const firstCarRef = useRef(carId)
   const cameraRef = useRef<DriveCamera | null>(null)
   const memoryRef = useRef<CameraMemory>({ follow: false, manualZoom: null, playing: false })
   const weatherRef = useRef<ReturnType<typeof followWeather> | null>(null)
@@ -127,7 +147,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     const markerBubble = document.createElement('div')
     markerBubble.className = 'cockpit-vehicle-pin__bubble'
     const markerCar = document.createElement('img')
-    markerCar.src = `${import.meta.env.BASE_URL}dacia-stepway-top.webp`
     markerCar.alt = ''
     markerBubble.appendChild(markerCar)
     const markerTip = document.createElement('span')
@@ -139,7 +158,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     for (const part of ['shadow', 'beam']) ground.appendChild(document.createElement('div')).className = `cockpit-vehicle-pin__${part}`
     const carBody = document.createElement('canvas')
     carBody.className = 'cockpit-vehicle-pin__body'
-    const carCanvas = createCarCanvas(carBody)
+    const carCanvas = createCarCanvas(carBody, firstCarRef.current)
     closeCar.append(ground, carBody)
     markerNode.append(markerBubble, markerTip, closeCar)
     const map = new maplibregl.Map({
@@ -248,6 +267,8 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     }
   }, [])
 
+  useEffect(() => { if (vehicleRef.current) dressVehicle(vehicleRef.current, carId) }, [carId])
+
   // Coche y cámara: no esperan a que termine de cargar el mapa, que en redes lentas tarda.
   useEffect(() => {
     const map = mapRef.current
@@ -303,7 +324,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     signs.select(businessId)
   }, [ready, night, inside, businessId])
 
-  useEffect(() => { if (close) preloadCabin() }, [close])
+  useEffect(() => { if (close) preloadCabin(carId) }, [close, carId])
 
   // Antes de pintar: el mapa se coloca detrás del parabrisas a la vez que cambia la distribución de la pantalla.
   const routeRef = useRef(route)
@@ -354,7 +375,7 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
   return (
     <div className={className} ref={wrapRef}>
       <div className="cockpit-map" ref={hostRef} />
-      {cabin && <Cabin layout={cabin} wheelRef={steeringRef} dash={dash} />}
+      {cabin && <Cabin car={carId} layout={cabin} wheelRef={steeringRef} dash={dash} />}
       {fades > 0 && <div className="cockpit-map-fade" key={fades} />}
       <div className="cockpit-map-tools" role="group" aria-label="Vistas del mapa">
         <MapTool label="Paisaje" icon="mountain" pressed={landscape} onClick={toggleLandscape} />

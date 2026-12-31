@@ -1,4 +1,5 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { CARS, carImage, type CarId } from '../../core/cars'
 import { showFromInside } from './landscape'
 import { scaleRoute } from './routeLayers'
 import { dressStreets } from './streetColours'
@@ -8,8 +9,8 @@ import { moveCoordinate } from './vehicleMotion'
 /** El mapa visto desde el asiento del conductor, con el interior del coche (hecho en Blender) por delante. */
 
 /**
- * Medidas que da modelo-coche/cabina/cabina.py al hacer la imagen, en partes de ella. Si se vuelve a hacer con otra
- * cámara hay que copiarlas: con ellas se ponen los relojes, la pantalla y el volante justo en su sitio.
+ * La cámara con la que modelo-coche/cabina/cabina.py hace la imagen del interior, en partes de ella. Es la misma en
+ * todos los coches: el mapa y la lluvia se colocan con estas medidas.
  */
 export const CABIN = {
   /** Lo que mira a la derecha del frente, para que quepa el salpicadero. */
@@ -19,10 +20,23 @@ export const CABIN = {
   focal: .555306,
   /** Lo más bajo que llega un cristal. */
   glassBottom: .7,
+} as const
+
+interface CabinPlaces {
+  cluster: readonly number[]
+  screen: readonly number[]
+  wheel: readonly number[]
+  /** El trozo de la imagen que ocupa el capó, que va aparte. */
+  hood: { left: number; top: number; width: number; height: number }
+}
+const DACIA_PLACES: CabinPlaces = {
   cluster: [.21016, -.012178, .344579, .013445, .126654, .608621, .036339, -.027574],
   screen: [.133648, -.007485, .638044, -.002237, .139722, .575603, -.006045, -.014572],
   wheel: [.357219, -.105562, .276664, .022854, .444476, .580462, .061766, -.239026],
-} as const
+  hood: { left: 500, top: 421.875, width: 875, height: 78.125 },
+}
+/** Dónde van los relojes, la pantalla, el volante y el capó en cada interior: también lo da Blender al hacer la imagen. */
+export const CABIN_PLACES: Record<CarId, CabinPlaces> = { dacia: DACIA_PLACES, kia: DACIA_PLACES }
 /** Tamaño al que se dibuja el interior antes de ajustarlo a la pantalla. */
 export const CABIN_PX = { width: 1600, height: 900 }
 /** En pantallas estrechas se ve un trozo: entre el volante y la pantalla central. */
@@ -40,11 +54,10 @@ const LOOK_M = 60
 const METRES_PER_PIXEL = 78_271.517
 const LEVEL_DEG = .05
 
-export const cabinImage = (name: 'cabina' | 'volante') => `${import.meta.env.BASE_URL}${name}.webp`
-
 /** Para que al entrar ya estén cargadas. */
-export function preloadCabin(): void {
-  for (const name of ['cabina', 'volante'] as const) new Image().src = cabinImage(name)
+export function preloadCabin(car: CarId): void {
+  const { cabin, wheel, hood } = CARS[car].images
+  for (const name of [cabin, wheel, hood]) new Image().src = carImage(name)
 }
 
 export interface Box { left: number; top: number; width: number; height: number }

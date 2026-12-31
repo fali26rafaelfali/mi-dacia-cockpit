@@ -1,7 +1,8 @@
 import { describe, expect, test, vi } from 'vitest'
 import type { Map as MapLibreMap } from 'maplibre-gl'
+import { CAR_IDS } from '../../core/cars'
 import { buildDriveRoute, distanceBetween } from './route'
-import { CABIN, CABIN_PX, cabinLayout, enterSeat, leaveSeat, placeFlatOn, placeOn, seatCamera, steeringFor } from './seatView'
+import { CABIN, CABIN_PLACES, CABIN_PX, cabinLayout, enterSeat, leaveSeat, placeFlatOn, placeOn, seatCamera, steeringFor } from './seatView'
 import type { Coordinate } from './types'
 import { moveCoordinate } from './vehicleMotion'
 
@@ -32,7 +33,7 @@ test('los relojes y el volante caen en la imagen donde dice Blender', () => {
     const w = m[3] * x + m[7] * y + m[15]
     return [(m[0] * x + m[4] * y + m[12]) / w / CABIN_PX.width, (m[1] * x + m[5] * y + m[13]) / w / CABIN_PX.height]
   }
-  const cluster = placeOn(CABIN.cluster, 492, 200)
+  const cluster = placeOn(CABIN_PLACES.dacia.cluster, 492, 200)
   expect(on(cluster, 0, 0)[0]).toBeCloseTo(.3446, 3)
   expect(on(cluster, 0, 0)[1]).toBeCloseTo(.6086, 3)
   const [right, bottom] = on(cluster, 492, 200)
@@ -40,7 +41,7 @@ test('los relojes y el volante caen en la imagen donde dice Blender', () => {
   expect(bottom).toBeCloseTo((.013445 + .126654 + .608621) / (.036339 - .027574 + 1), 4)
 })
 
-test.each([['los relojes', CABIN.cluster, 492, 200], ['la pantalla', CABIN.screen, 400, 240]] as const)('%s van sin perspectiva, que en Chrome afina las líneas, y casi en el mismo sitio', (_, place, width, height) => {
+test.each(CAR_IDS.flatMap((car) => [['los relojes', car, CABIN_PLACES[car].cluster, 492, 200], ['la pantalla', car, CABIN_PLACES[car].screen, 400, 240]] as const))('%s del %s van sin perspectiva, que en Chrome afina las líneas, y casi en el mismo sitio', (_, _car, place, width, height) => {
   const flat = placeFlatOn(place, width, height)
   expect(flat).toMatch(/^matrix\(/)
   const m = flat.slice(7, -1).split(',').map(Number)

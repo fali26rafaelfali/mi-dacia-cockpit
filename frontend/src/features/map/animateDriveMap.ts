@@ -1,5 +1,5 @@
 import type { Map as MapLibreMap } from 'maplibre-gl'
-import { CAR_BODY_PX, CAR_FRAME_PX, type CarCanvas } from './carView'
+import { CAR_BODY_PX, type CarCanvas } from './carView'
 import { drivePath } from './drivePath'
 import { autoZoom, blendCamera, carOnScreen, farCenter, farthestView, landscapePitch, northUp, pitchForZoom, boxAround, routeView, type CameraPose, type FarView } from './followCamera'
 import { createManeuverPreview } from './Maneuvers3D'
@@ -79,7 +79,7 @@ export interface DriveMapOptions {
   marker: VehicleMarker
   /** Coche visto de cerca, el lienzo donde se dibuja y lo que va pintado en el suelo: sombra y faros. */
   car: HTMLElement
-  carCanvas: Pick<CarCanvas, 'ready' | 'draw' | 'onChange'>
+  carCanvas: Pick<CarCanvas, 'ready' | 'framePx' | 'draw' | 'onChange'>
   ground: HTMLElement
   /** Coche dentro del círculo, para ver el mapa de lejos. */
   pinCar: HTMLElement
@@ -235,7 +235,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
     const scale = lane.carWidthPx(mapZoom) / CAR_BODY_PX
     car.style.transform = `translateY(50%) scale(${scale})`
     const density = window.devicePixelRatio || 1
-    if (closeView) carCanvas.draw(relative, map.getPitch(), CAR_FRAME_PX * scale * density, eyePx * density)
+    if (closeView) carCanvas.draw(relative, map.getPitch(), carCanvas.framePx * scale * density, eyePx * density)
     // La sombra y los faros van tumbados en el suelo, con la misma perspectiva que la calle.
     ground.style.transform = `perspective(${eyePx / scale}px) rotateX(${map.getPitch()}deg) rotate(${relative}deg)`
     pinCar.style.transform = `rotate(${directionDeg}deg)`

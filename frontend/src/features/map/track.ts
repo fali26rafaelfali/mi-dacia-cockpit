@@ -48,12 +48,12 @@ export function decodeTrack(encoded: number[][]): TrackPoint[][] {
 }
 
 export function gpxFileName(track: TrackPoint[][]): string {
-  return `recorrido-dacia-${fileStamp(track[0][0][2])}.gpx`
+  return `recorrido-${fileStamp(track[0][0][2])}.gpx`
 }
 
 export function buildGpx(track: TrackPoint[][]): string {
   const segments = track.map((points) => `<trkseg>${points.map(([latitude, longitude, timestamp]) =>
     `<trkpt lat="${latitude.toFixed(6)}" lon="${longitude.toFixed(6)}"><time>${new Date(timestamp).toISOString()}</time></trkpt>`).join('')}</trkseg>`)
   return `<?xml version="1.0" encoding="UTF-8"?>
-<gpx version="1.1" creator="Mi Dacia" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Recorrido Mi Dacia</name>${segments.join('')}</trk></gpx>`
+<gpx version="1.1" creator="Cockpit" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>Recorrido</name>${segments.join('')}</trk></gpx>`
 }

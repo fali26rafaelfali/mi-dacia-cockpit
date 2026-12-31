@@ -1,3 +1,4 @@
+import { CAR_IDS } from './cars'
 import type { ActiveTrip, ArchivedTrip, CockpitSettings, Destination, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Places, Refuel, SavedPlace, Trip, UnfinishedTrip } from './types'
 import { DEFAULT_SETTINGS, FUEL_TYPES } from './types'
 
@@ -67,6 +68,7 @@ export function parseSettings(value: unknown): CockpitSettings {
   return {
     ...DEFAULT_SETTINGS,
     ...saved,
+    car: CAR_IDS.includes(saved.car!) ? saved.car! : DEFAULT_SETTINGS.car,
     voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
     recordedVoice: saved.recordedVoice !== false,
     avoidTolls: saved.avoidTolls === true,

@@ -1,3 +1,5 @@
+import type { CarId } from './cars'
+
 export type CockpitMode = 'idle' | 'demo' | 'real'
 
 export interface Coordinates {
@@ -27,6 +29,8 @@ export const FUEL_TYPES = ['g95', 'g98', 'diesel', 'dieselPlus', 'glp'] as const
 export type FuelType = (typeof FUEL_TYPES)[number]
 
 export interface CockpitSettings {
+  /** El coche que se lleva: cambia cómo se ve por fuera y por dentro. */
+  car: CarId
   /** Combustible que usa el coche: con él se buscan los precios. */
   fuelType: FuelType
   /** Velocidad que elige el conductor para que la app le avise. No es el límite de la vía. */
@@ -231,6 +235,7 @@ export const DEFAULT_TELEMETRY: Telemetry = {
 }
 
 export const DEFAULT_SETTINGS: CockpitSettings = {
+  car: 'dacia',
   fuelType: 'g95',
   speedWarningKph: null,
   units: 'metric',

@@ -1,27 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { loadRecordedVoice, type RecordedVoice } from '../features/voice/recordedVoice'
 
-interface SpeechRecognitionEventLike extends Event {
-  results: ArrayLike<{ 0: { transcript: string; confidence: number } }>
-}
-
-interface SpeechRecognitionLike extends EventTarget {
-  lang: string
-  continuous: boolean
-  interimResults: boolean
-  start(): void
-  stop(): void
-  abort(): void
-  onresult: ((event: SpeechRecognitionEventLike) => void) | null
-  onerror: ((event: Event & { error?: string }) => void) | null
-  onend: (() => void) | null
-}
-
-interface SpeechWindow extends Window {
-  SpeechRecognition?: new () => SpeechRecognitionLike
-  webkitSpeechRecognition?: new () => SpeechRecognitionLike
-}
-
 export function selectNavigationVoice(voices: SpeechSynthesisVoice[], language: string): SpeechSynthesisVoice | undefined {
   const lang = language.toLowerCase()
   return voices.filter((voice) => voice.lang.toLowerCase().split('-')[0] === lang.split('-')[0])
@@ -38,41 +17,9 @@ export function selectNavigationVoice(voices: SpeechSynthesisVoice[], language: 
 export function useSpeech(language = 'es-ES', useRecorded = true) {
   const [recordedVoice, setRecordedVoice] = useState<RecordedVoice | null>(null)
   const playing = useRef<HTMLAudioElement | null>(null)
-  const recognition = useRef<SpeechRecognitionLike | null>(null)
-  const [listening, setListening] = useState(false)
-  const [transcript, setTranscript] = useState('')
-  const [error, setError] = useState<string | null>(null)
-  const speechWindow = typeof window === 'undefined' ? null : (window as SpeechWindow)
-  const Recognition = speechWindow?.SpeechRecognition ?? speechWindow?.webkitSpeechRecognition
-  const recognitionSupported = Boolean(Recognition)
+  /** El navegador no deja sonar nada hasta que se toca la pantalla. */
+  const blocked = useRef(false)
   const synthesisSupported = typeof window !== 'undefined' && 'speechSynthesis' in window
-
-  const stopListening = useCallback(() => {
-    recognition.current?.stop()
-    setListening(false)
-  }, [])
-
-  const startListening = useCallback(() => {
-    if (!Recognition || recognition.current) return false
-    const instance = new Recognition()
-    instance.lang = language
-    instance.continuous = false
-    instance.interimResults = false
-    instance.onresult = (event) => setTranscript(event.results[0]?.[0]?.transcript ?? '')
-    instance.onerror = (event) => {
-      setError(event.error ?? 'speech-recognition-error')
-      setListening(false)
-    }
-    instance.onend = () => {
-      recognition.current = null
-      setListening(false)
-    }
-    recognition.current = instance
-    setError(null)
-    setListening(true)
-    instance.start()
-    return true
-  }, [Recognition, language])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -119,31 +66,22 @@ export function useSpeech(language = 'es-ES', useRecorded = true) {
       }
       audio.onended = () => finish(false)
       audio.onerror = () => finish(true)
-      audio.play().catch(() => finish(true))
+      audio.play().then(() => { blocked.current = false }, (reason: unknown) => {
+        blocked.current = reason instanceof DOMException && reason.name === 'NotAllowedError'
+        finish(true)
+      })
       return true
     },
     [recordedVoice, stopSpeaking, synthesisSupported, synthesize, useRecorded],
   )
 
-  useEffect(
-    () => () => {
-      recognition.current?.abort()
-      recognition.current = null
-      stopSpeaking()
-    },
-    [stopSpeaking],
-  )
+  useEffect(() => () => stopSpeaking(), [stopSpeaking])
 
   return {
-    recognitionSupported,
     synthesisSupported,
-    listening,
-    transcript,
-    error,
-    startListening,
-    stopListening,
     stopSpeaking,
     speak,
     recordedVoice,
+    isBlocked: useCallback(() => blocked.current, []),
   }
 }

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import type { Destination } from '../../core/types'
 import { buildDriveRoute, nameStops } from '../map/route'
 import type { Coordinate } from '../map/types'
-import { addStop, pendingStops, placeOnRoute, stopDistances } from './stops'
+import { addStop, orderStops, pendingStops, placeOnRoute, stopDistances } from './stops'
 
 /** Diez kilómetros hacia el este, con dos paradas. */
 const line: Coordinate[] = Array.from({ length: 113 }, (_, index) => [-5 + index * .001, 37])
@@ -27,6 +27,13 @@ test('una parada nueva entra en su orden, no la última, y no se repite', () => 
   expect(addStop([fuel, food], between, withStops, 0)).toEqual([fuel, between, food])
   expect(addStop([fuel, food], at(100, 'Playa'), withStops, 0).map(({ label }) => label)).toEqual(['Gasolinera', 'Venta', 'Playa'])
   expect(addStop([fuel, food], { ...fuel, label: 'La misma' }, withStops, 0)).toEqual([fuel, food])
+})
+
+test('puestas antes que el destino, se ordenan para no dar vueltas', () => {
+  const far = at(100, 'Playa')
+  expect(orderStops(line[0], [far, food, fuel], line[112])).toEqual([fuel, food, far])
+  expect(orderStops(line[112], [fuel, far, food], line[0])).toEqual([far, food, fuel])
+  expect(orderStops(line[0], [], line[112])).toEqual([])
 })
 
 test('hechas unas paradas, las que faltan siguen en sus metros', () => {

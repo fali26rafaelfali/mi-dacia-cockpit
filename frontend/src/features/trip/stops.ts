@@ -40,6 +40,18 @@ export function addStop(stops: readonly Destination[], stop: Destination, route:
   return next < 0 ? [...stops, stop] : stops.toSpliced(next, 0, stop)
 }
 
+/** Al elegir destino con las paradas ya puestas: en el orden en el que menos vuelta se da, en línea recta. */
+export function orderStops(from: Coordinate, stops: readonly Destination[], to: Coordinate): Destination[] {
+  let best = { metres: Infinity, order: [...stops] }
+  const visit = (here: Coordinate, order: Destination[], left: readonly Destination[], metres: number) => {
+    if (metres >= best.metres) return
+    if (left.length) left.forEach((stop, index) => visit(stop.coordinate, [...order, stop], left.toSpliced(index, 1), metres + distanceBetween(here, stop.coordinate)))
+    else if (metres + distanceBetween(here, to) < best.metres) best = { metres: metres + distanceBetween(here, to), order }
+  }
+  visit(from, [], stops, 0)
+  return best.order
+}
+
 /** Las que faltan. Devuelve la misma lista si no se ha llegado a ninguna. */
 export function pendingStops(stops: Destination[], route: Pick<DriveRoute, 'stops'>, now: {
   /** Metros recorridos de la ruta, o null si el coche no va por ella. */

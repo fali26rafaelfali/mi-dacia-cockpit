@@ -146,6 +146,18 @@ test('recupera Casa, Trabajo y los últimos destinos sin pisar lo más nuevo', (
   expect(planRestore({ cockpit_places: '{"home":{"label":"rota"}}' }).writes).toEqual([])
 })
 
+test('recupera los pueblos con botón propio', () => {
+  const towns = [{ label: 'Pueblo Inventado', coordinate: [-5.1, 36.2] }]
+  store('cockpit_places', { home: null, work: null, recent: [], towns })
+  const backup = parseBackup(JSON.stringify(createBackup()))!
+  expect(planRestore(backup).places.towns).toBeNull()
+  localStorage.clear()
+  const plan = planRestore(backup)
+  expect(plan.places.towns).toEqual(towns)
+  applyRestore(plan.writes)
+  expect(stored('cockpit_places').towns).toEqual(towns)
+})
+
 test('una copia no trae a la tablet un viaje a medias de otro día', () => {
   const plan = planRestore({ cockpit_active_destination: JSON.stringify(place('Taller', -5.3, 5)), cockpit_last_backup: '5' })
   expect(plan.otherKeys).toEqual([])

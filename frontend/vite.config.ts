@@ -25,6 +25,13 @@ const fromSavedRoute = async ({ request, cachedResponse, error }: { request: Req
   return undefined
 }
 
+/** Las imágenes de los dos coches: al cambiar de uno a otro puede no haber cobertura, y las del segundo son menos de 2 MB. */
+const CAR_IMAGES = [
+  ...['dacia-stepway', 'kia-sportage'].flatMap((car) => ['3d', '3d-paisaje', 'near', 'near-paisaje', 'height', 'height-paisaje', 'top'].map((view) => `${car}-${view}.webp`)),
+  'dacia-sandero-stepway-render.webp', 'cabina.webp', 'volante.webp', 'capo.webp',
+  'kia-sportage-render.webp', 'cabina-sportage.webp', 'volante-sportage.webp', 'capo-sportage.webp',
+]
+
 export default defineConfig({
   base: publicBase,
   plugins: [
@@ -47,7 +54,7 @@ export default defineConfig({
     VitePWA({
       registerType: 'autoUpdate',
       // El coche del mapa tiene que salir también sin cobertura.
-      includeAssets: ['dacia-stepway-3d.webp', 'dacia-stepway-near.webp', 'dacia-stepway-height.webp', 'dacia-stepway-3d-paisaje.webp', 'dacia-stepway-near-paisaje.webp', 'dacia-stepway-height-paisaje.webp', 'arboles.webp', 'campo-plantas.webp', 'campo-relieve.webp', 'dacia-stepway-top.webp', 'edificios-luz.webp', 'edificios-tipo.webp', 'edificios-sombra.webp', 'edificios-detalle.webp', 'edificios-piezas.webp', 'cabina.webp', 'capo.webp', 'volante.webp', 'voz.json', 'voz.bin'],
+      includeAssets: [...CAR_IMAGES, 'arboles.webp', 'campo-plantas.webp', 'campo-relieve.webp', 'edificios-luz.webp', 'edificios-tipo.webp', 'edificios-sombra.webp', 'edificios-detalle.webp', 'edificios-piezas.webp', 'voz.json', 'voz.bin'],
       manifest: {
         name: 'Mi Dacia Cockpit',
         short_name: 'Dacia',

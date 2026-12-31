@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ArchivedTrip } from '../../core/types'
-import { applyRestore, createBackup, parseBackup, planRestore } from './backup'
+import { applyRestore, createBackup, overdueBackupDays, parseBackup, planRestore } from './backup'
 
 const trip = (startedAt: number, tripM = 1_000): ArchivedTrip =>
   ({ startedAt, endedAt: startedAt + 60_000, tripM, elapsedS: 60, maxSpeedKph: 50, track: [[3620000, -540000, startedAt / 1000, 10, 10, 60]] })
@@ -132,4 +132,24 @@ test('recupera Casa, Trabajo y los últimos destinos sin pisar lo más nuevo', (
   applyRestore(plan.writes)
   expect(stored('cockpit_places')).toMatchObject({ home: { label: 'Casa nueva' }, work: { label: 'Oficina' }, recent: [{ label: 'Playa' }, { label: 'Taller' }] })
   expect(planRestore({ cockpit_places: '{"home":{"label":"rota"}}' }).writes).toEqual([])
+})
+
+test('una copia no trae a la tablet un viaje a medias de otro día', () => {
+  const plan = planRestore({ cockpit_active_destination: JSON.stringify(place('Taller', -5.3, 5)), cockpit_last_backup: '5' })
+  expect(plan.otherKeys).toEqual([])
+  expect(plan.writes).toEqual([])
+})
+
+test('avisa de la copia cuando hay datos de más de un mes sin guardar, y solo entonces', () => {
+  const day = 24 * 3_600_000
+  const now = 1_000 * day
+  const ago = (days: number) => now - days * day
+  expect(overdueBackupDays([], 0, now)).toBeNull()
+  expect(overdueBackupDays([ago(29), ago(2)], 0, now)).toBeNull()
+  expect(overdueBackupDays([ago(34), ago(2)], 0, now)).toBe(34)
+  // Con copia, cuenta desde lo primero que se ha añadido después.
+  expect(overdueBackupDays([ago(90), ago(10)], ago(40), now)).toBeNull()
+  expect(overdueBackupDays([ago(90), ago(31)], ago(40), now)).toBe(31)
+  // Una copia muy vieja sirve si no hay nada nuevo.
+  expect(overdueBackupDays([ago(300)], ago(200), now)).toBeNull()
 })

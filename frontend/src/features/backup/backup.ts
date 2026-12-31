@@ -3,11 +3,27 @@ import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, Parking, R
 import { toArchivedTrip } from '../map/tripHistory'
 import { mergePlaces } from '../places/places'
 
+const DAY_MS = 24 * 3_600_000
+const REMIND_AFTER_DAYS = 30
+
+/**
+ * Días que llevan sin copiar los datos más antiguos que no están en ninguna copia, si ya toca avisar.
+ * Sin nada nuevo que perder no se avisa, por vieja que sea la última copia.
+ */
+export function overdueBackupDays(savedAt: number[], lastBackupAt: number, now: number): number | null {
+  const unsaved = savedAt.filter((at) => at > lastBackupAt)
+  const days = unsaved.length ? Math.floor((now - Math.min(...unsaved)) / DAY_MS) : 0
+  return days >= REMIND_AFTER_DAYS ? days : null
+}
+
+export const formatBackupDay = (at: number) => new Date(at).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
+
 const PREFIX = 'cockpit_'
 const THEME_KEY = 'cockpit_theme'
 const WAKE_KEY = 'cockpit_wake'
+/** Lo que no se copia tal cual. Ni el destino a medias ni la fecha de la última copia se restauran: eran de aquel día. */
 const MERGED_KEYS: string[] = [
-  STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, STORAGE_KEYS.places, THEME_KEY, WAKE_KEY,
+  STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.activeDestination, STORAGE_KEYS.lastBackup, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, STORAGE_KEYS.places, THEME_KEY, WAKE_KEY,
 ]
 const SHOWN_SETTINGS = ['voiceEnabled', 'fuelType', 'speedWarningKph'] as const
 

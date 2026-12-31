@@ -130,8 +130,8 @@ export function planRestore(backup: Backup): RestorePlan {
   const settingsNow = cockpitStorage.loadSettings()
   // Los ajustes de la versión antigua tienen otros nombres: no dicen nada de los de ahora.
   const knownSettings = typeof savedSettings === 'object' && savedSettings !== null && SHOWN_SETTINGS.some((name) => name in savedSettings)
-  // Una copia de antes de poder elegir coche no dice cuál era: se queda el de ahora.
-  const nextSettings = parseSettings({ car: settingsNow.car, ...(savedSettings as object | null) })
+  // Una copia de antes de poder elegir coche no dice cuál era, ni qué etiqueta tiene cada uno: se queda lo de ahora.
+  const nextSettings = parseSettings({ car: settingsNow.car, labels: settingsNow.labels, ...(savedSettings as object | null) })
   const settings = knownSettings && SHOWN_SETTINGS.some((name) => nextSettings[name] !== settingsNow[name]) ? nextSettings : null
   const otherKeys = Object.keys(backup).filter((key) => !MERGED_KEYS.includes(key) && !(key === STORAGE_KEYS.settings && knownSettings) && localStorage.getItem(key) === null)
 

@@ -33,6 +33,21 @@ test('al juntar dos listas gana lo más reciente y no se pierde nada', () => {
   expect(mergePlaces(merged, saved)).toEqual(merged)
 })
 
+test('los pueblos de la copia se suman a los de la tablet; sin cambiarlos no se guarda nada', () => {
+  const [north, south, west] = [place('Norte', -5.1), place('Sur', -5.2), place('Oeste', -5.3)].map(({ label, coordinate }) => ({ label, coordinate }))
+  const mine: Places = { ...EMPTY, towns: [north, south] }
+  expect(mergePlaces(EMPTY, EMPTY)).toEqual(EMPTY)
+  expect(mergePlaces(EMPTY, mine).towns).toEqual([north, south])
+  expect(mergePlaces(mine, { ...EMPTY, towns: [south, west] }).towns).toEqual([north, south, west])
+  // Si no falta ninguno es la misma lista: la copia no cambia nada.
+  expect(mergePlaces(mine, { ...EMPTY, towns: [south] }).towns).toBe(mine.towns)
+  // Haberlos quitado todos también es una elección.
+  expect(parsePlaces({ towns: [] }).towns).toEqual([])
+  expect(parsePlaces({ towns: [north, null, { label: 'Sin sitio' }] }).towns).toEqual([north])
+  // Ir a un sitio no los borra.
+  expect(rememberDestination(mine, west, 1).towns).toBe(mine.towns)
+})
+
 test('los datos dañados se descartan sin romper los demás', () => {
   for (const broken of [null, 5, 'x', [], { recent: 'x' }]) expect(parsePlaces(broken)).toEqual(EMPTY)
   expect(parsePlaces({ home: { label: 'Casa', coordinate: ['a', 36], at: 1 }, work: { label: ' ', coordinate: [-5, 36], at: 1 }, recent: [null, { label: 'Fuera', coordinate: [-5, 136], at: 1 }, place('Bien', -5.2)] }))

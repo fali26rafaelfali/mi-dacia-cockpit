@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { Icon, type IconName } from './Icon'
 
 /** Un aviso sobre el mapa. Se quita solo: conduciendo no hay que andar cerrando cosas. */
@@ -11,14 +11,23 @@ export function TripNotice({ icon, title, detail, action, seconds, onDismiss }: 
   seconds: number
   onDismiss: () => void
 }) {
+  const noticeRef = useRef<HTMLElement>(null)
   const dismissRef = useRef(onDismiss)
   useEffect(() => { dismissRef.current = onDismiss })
   useEffect(() => {
     const timer = window.setTimeout(() => dismissRef.current(), seconds * 1000)
     return () => window.clearTimeout(timer)
   }, [seconds])
+  // Los botones del mapa se ponen justo encima: tienen que saber lo que mide, que depende del texto.
+  const actionLabel = action?.label
+  useLayoutEffect(() => {
+    const notice = noticeRef.current!
+    const stage = notice.parentElement!
+    stage.style.setProperty('--notice', `${notice.offsetHeight}px`)
+    return () => { stage.style.removeProperty('--notice') }
+  }, [title, detail, actionLabel])
   return (
-    <section className="cockpit-notice" role="status" data-on-the-move>
+    <section ref={noticeRef} className="cockpit-notice" role="status" data-on-the-move>
       <Icon name={icon} size={24} />
       <p><strong>{title}</strong>{detail && <small>{detail}</small>}</p>
       {action && <button type="button" className="cockpit-button" onClick={action.onClick}>{action.label}</button>}

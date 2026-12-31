@@ -1,4 +1,4 @@
-import type { ActiveTrip, ArchivedTrip, CockpitSettings, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Places, Refuel, SavedPlace, Trip } from './types'
+import type { ActiveTrip, ArchivedTrip, CockpitSettings, Destination, Maintenance, MaintenanceDue, MaintenanceKind, Parking, Places, Refuel, SavedPlace, Trip, UnfinishedTrip } from './types'
 import { DEFAULT_SETTINGS, FUEL_TYPES } from './types'
 
 export const STORAGE_KEYS = {
@@ -69,6 +69,8 @@ export function parseSettings(value: unknown): CockpitSettings {
     ...saved,
     voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
     recordedVoice: saved.recordedVoice !== false,
+    avoidTolls: saved.avoidTolls === true,
+    autoParking: saved.autoParking !== false,
     fuelType: FUEL_TYPES.includes(saved.fuelType!) ? saved.fuelType! : DEFAULT_SETTINGS.fuelType,
     speedWarningKph: typeof warning === 'number' && warning >= SPEED_WARNING_RANGE.min && warning <= SPEED_WARNING_RANGE.max ? warning : null,
   }
@@ -111,6 +113,11 @@ const parsePlace = (value: unknown): SavedPlace | null => {
   const [longitude, latitude] = saved.coordinate as unknown[]
   if (typeof longitude !== 'number' || typeof latitude !== 'number' || !(Math.abs(longitude) <= 180) || !(Math.abs(latitude) <= 90)) return null
   return { label: saved.label, coordinate: [longitude, latitude], at: saved.at!, ...(typeof saved.address === 'string' && { address: saved.address }) }
+}
+
+const parseStop = (value: unknown): Destination[] => {
+  const place = parsePlace({ ...(value as object), at: 0 })
+  return place ? [{ label: place.label, coordinate: place.coordinate, ...(place.address && { address: place.address }) }] : []
 }
 
 export function parsePlaces(value: unknown): Places {
@@ -169,10 +176,12 @@ export const cockpitStorage = {
     return writeJson(STORAGE_KEYS.activeTrip, value)
   },
   /** A dónde se iba la última vez que se condujo, si no se llegó. `at`: la última vez que se seguía yendo. */
-  loadActiveDestination(): SavedPlace | null {
-    return parsePlace(readJson<unknown>(STORAGE_KEYS.activeDestination, null))
+  loadActiveDestination(): UnfinishedTrip | null {
+    const saved = readJson<Partial<UnfinishedTrip> | null>(STORAGE_KEYS.activeDestination, null)
+    const place = parsePlace(saved)
+    return place && { ...place, stops: asArray<unknown>(saved?.stops).flatMap(parseStop) }
   },
-  saveActiveDestination(value: SavedPlace | null): boolean {
+  saveActiveDestination(value: UnfinishedTrip | null): boolean {
     return writeJson(STORAGE_KEYS.activeDestination, value)
   },
   /** Del más reciente al más antiguo. */

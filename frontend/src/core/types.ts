@@ -37,6 +37,10 @@ export interface CockpitSettings {
   voiceEnabled: boolean
   /** Voz grabada, más natural pero sin nombres de calles, en vez de la de la tablet. */
   recordedVoice: boolean
+  /** Pedir las rutas sin carreteras de pago, si se puede llegar sin ellas. */
+  avoidTolls: boolean
+  /** Guardar dónde queda el coche al llegar al destino. */
+  autoParking: boolean
   wakeLockEnabled: boolean
   motionEnabled: boolean
   radarAlertsEnabled: boolean
@@ -109,6 +113,8 @@ export interface Parking {
   id: string
   location: Coordinates
   parkedAt: number
+  /** Lo guardó la app al llegar, sin pulsar nada. */
+  automatic?: boolean
   expiresAt?: number
   note?: string
   photoUrl?: string
@@ -155,6 +161,12 @@ export interface Destination {
 /** Solo vive en la tablet y en la copia de seguridad. `at`: cuándo se guardó o se usó por última vez. */
 export interface SavedPlace extends Destination {
   at: number
+}
+
+/** El viaje que quedó a medias al cerrarse la app. */
+export interface UnfinishedTrip extends SavedPlace {
+  /** Las paradas que faltaban, en orden. */
+  stops: Destination[]
 }
 
 export interface Places {
@@ -226,6 +238,8 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   language: 'es-ES',
   voiceEnabled: true,
   recordedVoice: true,
+  avoidTolls: false,
+  autoParking: true,
   wakeLockEnabled: true,
   motionEnabled: false,
   radarAlertsEnabled: true,

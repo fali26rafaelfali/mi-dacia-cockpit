@@ -60,12 +60,6 @@ export function fitsQuery(query: string, { label, address = '' }: Destination): 
   return words.length > 0 && words.every((word) => textHas(text, word)) && (!number || new RegExp(`(?<!\\d)${number}(?!\\d)`).test(text))
 }
 
-/** Se escribe primero el nombre y luego el pueblo: con «Calle Real San Roque», antes la calle Real que la calle San Roque de otro sitio. */
-const startsWithName = (query: string, { label }: Destination) => {
-  const [asked, name] = [searchWords(query), searchWords(label)]
-  return name.length > 0 && name.every((word, index) => word === asked[index])
-}
-
 /** ¿Merece la pena preguntar? Lo que se busca por lo que es («farmacia») lo resuelve mejor Buscar. */
 export const canSuggest = (query: string) => query.trim().length >= SUGGEST_MIN_LETTERS && searchWords(query).length > 0 && !isNearbyService(query)
 
@@ -87,8 +81,7 @@ export async function suggestPlaces(query: string, near: Coordinate, signal: Abo
     const response = await fetch(`${PHOTON_URL}?${params}`, { signal: controller.signal, headers: { Accept: 'application/json' } })
     if (!response.ok) throw new Error(`Photon respondió ${response.status}`)
     const { features } = await response.json() as { features?: Parameters<typeof toResult>[0][] }
-    const places = parseSearch((features ?? []).flatMap(toResult), near, query).filter((place) => fitsQuery(query, place))
-      .sort((one, other) => Number(startsWithName(query, other)) - Number(startsWithName(query, one))).slice(0, MAX_SUGGESTIONS)
+    const places = parseSearch((features ?? []).flatMap(toResult), near, query, undefined, true).filter((place) => fitsQuery(query, place)).slice(0, MAX_SUGGESTIONS)
     if (remembered.size >= MAX_REMEMBERED) remembered.clear()
     remembered.set(key, places)
     return places

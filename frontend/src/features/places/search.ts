@@ -107,7 +107,14 @@ function prefer<T>(list: T[], good: (item: T) => boolean): T[] {
   return kept.length ? kept : list
 }
 
-export function parseSearch(results: unknown, near: Coordinate, query = '', kind?: string): Destination[] {
+/** Se escribe primero el nombre y luego el pueblo: con «Calle Real San Roque», antes la calle Real que la calle San Roque de otro sitio. */
+const startsWithName = (asked: string[], label: string) => {
+  const name = searchWords(label)
+  return name.length > 0 && name.every((word, index) => word === asked[index])
+}
+
+/** `nameFirst`: entre lo que no son pueblos ni ciudades, delante lo que se llama tal como se ha empezado a escribir. */
+export function parseSearch(results: unknown, near: Coordinate, query = '', kind?: string, nameFirst = false): Destination[] {
   if (!Array.isArray(results)) return []
   const words = searchWords(query)
   const useful = prefer(prefer(results as GeocodeResult[], ({ type = '' }) => !STOPS.includes(type)), ({ type }) => type !== 'service')
@@ -124,7 +131,7 @@ export function parseSearch(results: unknown, near: Coordinate, query = '', kind
     // Los pueblos y ciudades mandan. Entre calles y negocios, los que llevan todo lo escrito y, de esos, el más cercano:
     // solo por distancia, «aeropuerto de Málaga» daba primero el aeródromo de Ronda.
     const order = isTown ? [0, label === plain(query.trim()) ? 0 : 1, isArea ? 1 : 0, index]
-      : [1, -inAll, distance > FAR_M ? 1 : 0, words.length && label.startsWith(words[0]) ? 0 : 1, -inLabel, distance]
+      : [1, nameFirst && !startsWithName(words, text.label) ? 1 : 0, -inAll, distance > FAR_M ? 1 : 0, words.length && label.startsWith(words[0]) ? 0 : 1, -inLabel, distance]
     return [{ destination: { ...text, coordinate }, label, order, isStreet: result.category === 'highway', isCentre: isTown && result.category === 'place', isArea, isTown }]
   }).sort((a, b) => { const at = a.order.findIndex((value, index) => value !== b.order[index]); return at < 0 ? 0 : a.order[at] - b.order[at] })
   const kept: typeof found = []

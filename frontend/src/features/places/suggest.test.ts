@@ -45,6 +45,16 @@ test('el nombre va antes que el pueblo: primero la calle que se pide y no la que
   expect(first).toMatchObject({ label: 'Calle Largo', address: 'Villa Nueva' })
 })
 
+test('la ciudad va antes que un barrio o una tienda con justo ese nombre, y las tiendas antes que las calles que lo llevan', async () => {
+  answer = () => new Response(JSON.stringify({ features: [
+    feature({ name: 'Inventoria' }), feature({ name: 'Inventoria', osm_key: 'place', osm_value: 'neighbourhood', type: 'locality', city: 'Pueblo' }),
+    feature({ name: 'Calle Inventoria', osm_key: 'highway', city: 'Pueblo' }), feature({ ...town, name: 'Inventoria-Gazteiz', osm_key: 'place', osm_value: 'city' }, -2.7, 42.8),
+  ] }))
+  const labels = (await ask('inventoria')).map(({ label }) => label)
+  expect(labels[0]).toBe('Inventoria-Gazteiz')
+  expect(labels.at(-1)).toBe('Calle Inventoria')
+})
+
 test('no manda dónde está el coche ni repite la misma pregunta', async () => {
   answer = () => new Response('{"features":[]}')
   await ask('inventado')

@@ -13,6 +13,14 @@ let rainAhead: (rain: RainAhead | null) => void
 let altitudeIs: (metres: number | null) => void
 vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ onRainAhead, onAltitude }: { onRainAhead: typeof rainAhead; onAltitude: typeof altitudeIs }) => { rainAhead = onRainAhead; altitudeIs = onAltitude; return null } }))
 
+/** El navegador no deja sonar nada hasta que se toca la pantalla. */
+let voiceBlocked = false
+const isBlocked = () => voiceBlocked
+vi.mock('./hooks/useSpeech', async (original) => {
+  const { useSpeech, ...rest } = await original<typeof import('./hooks/useSpeech')>()
+  return { ...rest, useSpeech: (...settings: Parameters<typeof useSpeech>) => ({ ...useSpeech(...settings), isBlocked }) }
+})
+
 /** Los radares y las zonas que hay en cada prueba. */
 let roadData: AlertData
 vi.mock('./features/alerts/data', async (original) => ({ ...await original<typeof import('./features/alerts/data')>(), loadAlertData: async () => roadData }))
@@ -65,6 +73,7 @@ beforeEach(() => {
   localStorage.clear()
   // Estas pruebas tocan la pantalla con el coche andando: el bloqueo en marcha tiene las suyas.
   localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: false }))
+  voiceBlocked = false
   watchers = new Map()
   roadData = { cameras: [], zones: [] }
   asking = []
@@ -162,10 +171,10 @@ test('una parada puesta antes que el destino se queda a la vista y entra en la r
   await sendFix(HERE)
   expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate, TALLER.coordinate])
   expect(eta().textContent).toContain('Destino · 1 paradaTaller')
-  expect(notice()).toContain('Pasas antes por Bar InventadoY después sigues hasta Taller')
-  press('Ver paradas')
-  expect(dialogText()).toContain('Bar InventadoParada en 4,5 km')
+  // Lo dice la barra: no hace falta además una tarjeta.
   expect(notice()).toBeNull()
+  fireEvent.click(eta())
+  expect(dialogText()).toContain('Bar InventadoParada en 4,5 km')
   press('Cerrar')
 
   // La ventana enseña el viaje puesto, y desde ella también se quita.
@@ -213,6 +222,52 @@ test('si la app se cerró hace un momento sigue sola, con sus paradas', async ()
   expect(eta().textContent).toContain('Destino · 1 paradaTaller')
   // El aviso se va solo.
   await wait(20_000)
+  expect(notice()).toBeNull()
+})
+
+test('conduciendo no sale ninguna tarjeta: queda en la barra, y al parar en un semáforo no aparecen de golpe', async () => {
+  localStorage.removeItem('cockpit_settings')
+  localStorage.setItem('cockpit_trip_history', JSON.stringify([{ startedAt: Date.now() - 41 * 86_400_000, endedAt: Date.now() - 40 * 86_400_000, tripM: 9_000, elapsedS: 600, maxSpeedKph: 80, track: [[36_230_000, -5_400_000, 0, 100, 100, 1]] }]))
+  tolled = 'yes'
+  roadData = { cameras: [], zones: [ZONE] }
+  leaveHalfway(3, [BAR])
+  render(<App />)
+  await wait(100)
+  const reminder = () => screen.queryByRole('button', { name: /días de datos sin guardar/ })
+  expect(notice()).toContain('Seguimos hacia Taller')
+  expect(reminder()).toBeTruthy()
+  await sendFix(HERE)
+  await wait(1_500)
+  const seen: (string | null)[] = []
+  for (let step = 1; step <= 20; step += 1) {
+    await sendFix([HERE[0] + step * .00016, HERE[1]])
+    await wait(1_000)
+    seen.push(notice())
+  }
+  expect(seen.filter(Boolean)).toEqual([])
+  expect(reminder()).toBeNull()
+  expect(eta().textContent).toContain('Destino · 1 parada · peaje · bajas emisionesTaller')
+  // La voz sí lo dice.
+  expect(spoken).toContain('Esta ruta tiene peajes')
+  await sendFix([HERE[0] + 20 * .00016, HERE[1]], 0)
+  await wait(5_000)
+  expect(screen.getByRole('button', { name: 'Combustible' })).toBeTruthy()
+  expect(notice()).toBeNull()
+  expect(reminder()).toBeTruthy()
+})
+
+test('si la voz no puede sonar es lo único que se dice en marcha, sin pedir que se toque conduciendo', async () => {
+  localStorage.removeItem('cockpit_settings')
+  voiceBlocked = true
+  leaveHalfway(3)
+  render(<App />)
+  await wait(100)
+  await sendFix(HERE)
+  await wait(1_500)
+  await sendFix([-5.3998, 36.23])
+  expect(notice()).toContain('La voz no suenaCuando pares, toca la pantalla una vez')
+  voiceBlocked = false
+  await sendFix([-5.3996, 36.23])
   expect(notice()).toBeNull()
 })
 

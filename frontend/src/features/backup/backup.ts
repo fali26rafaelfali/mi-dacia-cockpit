@@ -42,8 +42,8 @@ export interface RestorePlan {
   refuels: Refuel[]
   /** Solo si el de la copia es más reciente que el de la tablet. */
   maintenance: Maintenance | null
-  /** Casa y Trabajo solo si se guardaron más tarde que los de la tablet; de los demás destinos, los que faltan. Los pueblos, solo si cambian. */
-  places: { home: SavedPlace | null; work: SavedPlace | null; recent: SavedPlace[]; replaced: SavedPlace[]; towns: Destination[] | null }
+  /** Casa y Trabajo solo si se guardaron más tarde que los de la tablet; de los demás destinos, los que faltan. Los pueblos y lo que se busca cerca, solo si cambian. */
+  places: { home: SavedPlace | null; work: SavedPlace | null; recent: SavedPlace[]; replaced: SavedPlace[]; towns: Destination[] | null; searches: string[] | null }
   /** Solo si cambia el coche, la voz, el combustible o el aviso de velocidad. */
   settings: CockpitSettings | null
   /** Datos que la app actual no usa, como los de la versión antigua. */
@@ -124,6 +124,7 @@ export function planRestore(backup: Backup): RestorePlan {
     recent: nextPlaces.recent.filter((place) => !placesNow.recent.includes(place)),
     replaced: [home && placesNow.home, work && placesNow.work].filter((place) => place !== null),
     towns: nextPlaces.towns && nextPlaces.towns !== placesNow.towns ? nextPlaces.towns : null,
+    searches: nextPlaces.searches && nextPlaces.searches !== placesNow.searches ? nextPlaces.searches : null,
   }
   const savedSettings = parseJson(backup[STORAGE_KEYS.settings])
   const settingsNow = cockpitStorage.loadSettings()
@@ -141,7 +142,7 @@ export function planRestore(backup: Backup): RestorePlan {
   if (wake !== null) writes.push([WAKE_KEY, savedWake])
   if (refuels.length) writes.push([STORAGE_KEYS.refuels, JSON.stringify([...refuelsNow, ...refuels])])
   if (maintenance) writes.push([STORAGE_KEYS.maintenance, JSON.stringify(maintenance)])
-  if (home || work || places.recent.length || places.towns) writes.push([STORAGE_KEYS.places, JSON.stringify(nextPlaces)])
+  if (home || work || places.recent.length || places.towns || places.searches) writes.push([STORAGE_KEYS.places, JSON.stringify(nextPlaces)])
   if (settings) writes.push([STORAGE_KEYS.settings, JSON.stringify(settings)])
   for (const key of otherKeys) writes.push([key, backup[key]])
 

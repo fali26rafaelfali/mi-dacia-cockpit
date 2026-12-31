@@ -180,6 +180,8 @@ export interface Places {
   recent: SavedPlace[]
   /** Los pueblos con botón propio, si se han cambiado. Sin ellos salen los de siempre. */
   towns?: Destination[]
+  /** Lo que se busca cerca con un toque («Farmacia», «Mercadona»), si se ha cambiado. */
+  searches?: string[]
 }
 
 export interface Weather {

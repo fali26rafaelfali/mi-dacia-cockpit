@@ -129,6 +129,7 @@ export function parsePlaces(value: unknown): Places {
     work: parsePlace(saved?.work),
     recent: asArray<unknown>(saved?.recent).flatMap((place) => parsePlace(place) ?? []),
     ...(Array.isArray(saved?.towns) && { towns: (saved.towns as unknown[]).flatMap(parseStop) }),
+    ...(Array.isArray(saved?.searches) && { searches: (saved.searches as unknown[]).filter((text): text is string => typeof text === 'string' && text.trim() !== '') }),
   }
 }
 

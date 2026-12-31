@@ -3,6 +3,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
 import { FALLBACK_ROUTE } from './features/demo/constants'
 import { distanceBetween } from './features/map/route'
+import type { AlertData } from './features/alerts/data'
 import type { RainAhead } from './features/map/routeWeather'
 import type { Coordinate } from './features/map/types'
 
@@ -11,6 +12,10 @@ import type { Coordinate } from './features/map/types'
 let rainAhead: (rain: RainAhead | null) => void
 let altitudeIs: (metres: number | null) => void
 vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ onRainAhead, onAltitude }: { onRainAhead: typeof rainAhead; onAltitude: typeof altitudeIs }) => { rainAhead = onRainAhead; altitudeIs = onAltitude; return null } }))
+
+/** Los radares y las zonas que hay en cada prueba. */
+let roadData: AlertData
+vi.mock('./features/alerts/data', async (original) => ({ ...await original<typeof import('./features/alerts/data')>(), loadAlertData: async () => roadData }))
 
 const HERE: Coordinate = [-5.40, 36.23]
 const TALLER = { label: 'Taller', address: 'Calle Inventada 5', coordinate: [-5.30, 36.23] as Coordinate }
@@ -44,8 +49,8 @@ const isReal = () => screen.getByRole('button', { name: 'REAL GPS' }).getAttribu
 const eta = () => document.querySelector<HTMLButtonElement>('.cockpit-eta')!
 const leaveHalfway = (minutesAgo: number, stops: object[] = []) => localStorage.setItem('cockpit_active_destination', JSON.stringify({ ...TALLER, stops, at: Date.now() - minutesAgo * 60_000 }))
 /** Conduciendo hacia el taller, con la ruta puesta. */
-const goToTaller = async () => {
-  localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ ...TALLER, at: 2 }, { ...BAR, at: 1 }] }))
+const goToTaller = async (home: object | null = null) => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home, work: null, recent: [{ ...TALLER, at: 2 }, { ...BAR, at: 1 }] }))
   render(<App />)
   await wait(100)
   press('Ruta')
@@ -58,7 +63,10 @@ const goToTaller = async () => {
 beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
+  // Estas pruebas tocan la pantalla con el coche andando: el bloqueo en marcha tiene las suyas.
+  localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: false }))
   watchers = new Map()
+  roadData = { cameras: [], zones: [] }
   asking = []
   spoken = []
   routes = []
@@ -271,7 +279,7 @@ test('al llegar y parar se guarda solo dónde queda el coche', async () => {
 })
 
 test('con el ajuste quitado no se guarda el aparcamiento', async () => {
-  localStorage.setItem('cockpit_settings', JSON.stringify({ autoParking: false }))
+  localStorage.setItem('cockpit_settings', JSON.stringify({ autoParking: false, lockWhileMoving: false }))
   await goToTaller()
   await drive(HERE, [-5.3004, 36.23], 20)
   await sendFix([-5.3003, 36.23], 0)
@@ -374,4 +382,159 @@ test('el historial empieza por el resumen del mes', async () => {
   press('Mes anterior')
   expect(month()).toContain('Noviembre de 2026')
   expect(month()).toContain('50')
+})
+
+const alertRow = () => document.querySelector('.cockpit-turn__alert')?.textContent ?? null
+const alertsSaid = () => spoken.filter((text) => /radar|emisiones/i.test(text))
+const camera = (longitude: number, patch = {}) => ({ at: [longitude, 36.23] as Coordinate, headingDeg: 90, dual: true, road: 'A-7', ...patch })
+/** Entre medio kilómetro y dos de la salida. */
+const ZONE = { name: 'Centro Inventado', banned: ['none' as const], rings: [[[-5.39, 36.22], [-5.375, 36.22], [-5.375, 36.24], [-5.39, 36.24], [-5.39, 36.22]] as Coordinate[]] }
+/** Sin quitar el bloqueo, que es como viene la app. */
+const lockAsUsual = () => localStorage.removeItem('cockpit_settings')
+
+test('avisa una vez del radar que queda delante, y al pasarlo se quita', async () => {
+  roadData = { cameras: [camera(-5.385), camera(-5.37, { headingDeg: 270, at: [-5.37, 36.2302] })], zones: [] }
+  await goToTaller()
+  expect(alertRow()).toBeNull()
+  await drive(HERE, [-5.3914, 36.23], 26, 30)
+  expect(alertRow()).toMatch(/^Radar fijo a \d+ mA-7$/)
+  expect(alertsSaid()).toEqual(['Radar fijo a un kilómetro'])
+  await drive([-5.3914, 36.23], [-5.3846, 36.23], 20, 30)
+  expect(alertRow()).toBeNull()
+  // El segundo mira a los que vienen de frente.
+  await drive([-5.3846, 36.23], [-5.3744, 36.23], 30, 30)
+  expect(alertRow()).toBeNull()
+  expect(alertsSaid()).toHaveLength(1)
+})
+
+test('en un radar de tramo dice la media que se lleva y cuándo termina', async () => {
+  roadData = { cameras: [camera(-5.395, { section: { end: [-5.385, 36.23] as Coordinate, lengthM: 900 } })], zones: [] }
+  await goToTaller()
+  await drive(HERE, [-5.3966, 36.23], 10, 30)
+  expect(alertRow()).toContain('Radar de tramo a')
+  await drive([-5.3966, 36.23], [-5.388, 36.23], 26, 30)
+  expect(alertRow()).toMatch(/^Tu media: 1(0[5-9]|1[01]) km\/hRadar de tramo, quedan \d+ m$/)
+  await drive([-5.388, 36.23], [-5.3829, 36.23], 15, 30)
+  expect(alertRow()).toBeNull()
+  expect(alertsSaid()).toEqual(['Radar de tramo a 500 metros', 'Empieza el radar de tramo', 'Fin del radar de tramo'])
+})
+
+test('sin ruta avisa de lo que hay delante, y dice que puede no ser de este sentido', async () => {
+  roadData = { cameras: [camera(-5.35, { at: [-5.35, 36.30], headingDeg: null })], zones: [] }
+  await goToTaller()
+  // Por otra carretera, siete kilómetros al norte.
+  await sendFix([-5.362, 36.30], 30)
+  await wait(500)
+  await drive([-5.3616, 36.30], [-5.3595, 36.30], 6, 30)
+  expect(alertRow()).toMatch(/^Radar fijo a \d+ mPuede ser del otro sentido$/)
+  expect(alertsSaid()).toEqual(['Radar fijo a un kilómetro'])
+})
+
+test('avisa de la zona de bajas emisiones según la etiqueta del coche', async () => {
+  roadData = { cameras: [], zones: [ZONE] }
+  await goToTaller()
+  expect(notice()).toContain('Zona de bajas emisionesCentro Inventado. Mira si tu coche puede entrar: multa de 200 €')
+  press('Etiqueta')
+  fireEvent.change(screen.getByLabelText('Etiqueta ambiental del Dacia'), { target: { value: 'none' } })
+  press('Cerrar')
+  expect(saved('cockpit_settings').labels).toEqual({ dacia: 'none' })
+  expect(notice()).toBeNull()
+  await drive(HERE, [-5.3949, 36.23], 15, 30)
+  expect(alertRow()).toMatch(/^Bajas emisiones a \d+ mCentro Inventado$/)
+  expect(alertsSaid()).toEqual(['Vas a entrar en una zona de bajas emisiones. Este coche no tiene etiqueta'])
+})
+
+test('con etiqueta que puede entrar, o con los avisos quitados, no dice nada', async () => {
+  roadData = { cameras: [camera(-5.395)], zones: [ZONE] }
+  localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: false, labels: { dacia: 'C' } }))
+  await goToTaller()
+  expect(notice()).toBeNull()
+  await drive(HERE, [-5.3983, 36.23], 5, 30)
+  expect(alertRow()).toContain('Radar fijo')
+  fireEvent.click(screen.getByLabelText('Abrir menú'))
+  press(/^Ajustes/)
+  fireEvent.click(screen.getByRole('switch', { name: /^Radares y zonas/ }))
+  press('Cerrar')
+  expect(alertRow()).toBeNull()
+})
+
+test('en marcha no se abre nada: lo dice, y el pasajero puede quitarlo', async () => {
+  lockAsUsual()
+  await goToTaller()
+  expect(notice()).toBeNull()
+  fireEvent.click(screen.getByLabelText('Abrir menú'))
+  expect(screen.queryByRole('navigation', { name: /menú/i })).toBeNull()
+  expect(notice()).toContain('En marcha no se toca')
+  fireEvent.click(eta())
+  press('DEMO')
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(isReal()).toBe(true)
+  expect(screen.queryByRole('button', { name: 'Combustible' })).toBeNull()
+  press('Soy el pasajero')
+  expect(notice()).toBeNull()
+  fireEvent.click(eta())
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+test('el SOS y pausar el GPS funcionan siempre', async () => {
+  lockAsUsual()
+  await goToTaller()
+  press('SOS')
+  expect(dialogText()).toContain('112')
+  press(/^Cerrar/)
+  press('Pausar GPS')
+  // Sin viaje en marcha ya no hay nada que bloquear.
+  press('Combustible')
+  expect(screen.getByRole('dialog')).toBeTruthy()
+})
+
+test('al arrancar se cierra lo que hubiera abierto, y al parar se puede volver a tocar', async () => {
+  lockAsUsual()
+  await goToTaller()
+  await sendFix([-5.3998, 36.23], 0)
+  await wait(3_500)
+  fireEvent.click(eta())
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  await sendFix([-5.3997, 36.23], 1)
+  expect(screen.getByRole('dialog')).toBeTruthy()
+  await sendFix([-5.3995, 36.23], 8)
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(notice()).toContain('En marcha no se toca')
+  // Un semáforo de un segundo no la desbloquea.
+  await sendFix([-5.3994, 36.23], 0)
+  await wait(1_000)
+  expect(screen.queryByRole('button', { name: 'Combustible' })).toBeNull()
+  await wait(2_500)
+  expect(screen.getByRole('button', { name: 'Combustible' })).toBeTruthy()
+})
+
+test('en marcha se cambia de destino hablando', async () => {
+  interface Listener { onresult?: (event: object) => void; onend?: () => void }
+  let recognition: Listener = {}
+  vi.stubGlobal('SpeechRecognition', class implements Listener {
+    onresult?: Listener['onresult']
+    onend?: Listener['onend']
+    start() { recognition = this }
+    stop() {}
+    abort() {}
+  })
+  const hear = (text: string) => act(async () => { recognition.onresult?.({ results: [{ 0: { transcript: text }, isFinal: true }] }); recognition.onend?.() })
+  const panel = () => document.querySelector('.cockpit-voice')?.textContent ?? null
+  lockAsUsual()
+  await goToTaller({ ...BAR, at: 3 })
+  const asked = routes.length
+  press('Decir destino')
+  expect(panel()).toContain('Di el destino')
+  await hear('llévame al trabajo')
+  expect(panel()).toContain('Todavía no has puesto la dirección de Trabajo')
+  press('Repetir')
+  await hear('llévame a casa')
+  expect(panel()).toContain('¿Vamos a Casa?Bar Inventado · a 4,5 km')
+  expect(spoken.at(-1)).toBe('¿Vamos a Casa?')
+  expect(routes).toHaveLength(asked)
+  press('Vamos')
+  await wait(100)
+  expect(panel()).toBeNull()
+  expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate])
+  expect(eta().textContent).toContain('Casa')
 })

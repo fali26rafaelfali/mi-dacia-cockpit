@@ -221,6 +221,11 @@ p.cockpit-alert{margin:0}
 .cockpit-turn__then span{flex:none;color:var(--muted);font-weight:600}
 .cockpit-turn__then .cockpit-icon{flex:none;color:var(--accent-text)}
 .cockpit-turn__then strong{overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}
+/* Radar o zona al llegar: en el mismo cartel del giro, que es donde se está mirando. */
+.cockpit-turn__alert{display:flex;grid-column:1/-1;align-items:center;gap:10px;min-width:0;margin:9px 0 0;padding:9px 12px;border:1px solid var(--danger-graphic);border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:16px}
+.cockpit-turn__alert .cockpit-icon{flex:none}
+.cockpit-turn__alert strong{flex:none}
+.cockpit-turn__alert span{overflow:hidden;flex:1;color:var(--text);font-size:14px;font-weight:600;text-align:right;text-overflow:ellipsis;white-space:nowrap}
 .cockpit-lanes{display:flex;grid-column:1/-1;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .cockpit-lanes span{display:grid;place-items:center;width:38px;height:36px;border-radius:10px;background:var(--surface-2);color:var(--muted)}
 .cockpit-lanes span.is-valid{background:var(--accent);color:var(--on-accent)}
@@ -240,8 +245,23 @@ p.cockpit-alert{margin:0}
 .cockpit-notice small{color:var(--muted);font-size:13px;line-height:1.3}
 .cockpit-notice .cockpit-button{flex:none;width:auto;min-height:48px}
 .cockpit-notice .cockpit-icon-button{width:48px;height:48px}
-.cockpit-center-stage:has(.cockpit-notice) .cockpit-map-actions{bottom:calc(var(--eta) + 138px)}
+.cockpit-center-stage:has(.cockpit-notice) .cockpit-map-actions{bottom:calc(var(--eta) + 144px)}
 .cockpit-main--inside .cockpit-notice{right:auto;bottom:70px;max-width:min(560px,calc(100% - 20px))}
+
+/* Decir el destino en marcha: en grande y sin tapar el siguiente giro. */
+.cockpit-voice{position:absolute;z-index:5;right:10px;bottom:calc(var(--eta) + 22px);left:10px;display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:12px 14px;padding:14px;border:1px solid var(--line-strong);border-radius:20px;background:var(--surface);box-shadow:var(--shadow);animation:cockpit-dialog-in .16s ease-out}
+.cockpit-voice__mic{display:grid;place-items:center;width:56px;height:56px;border-radius:50%;background:var(--accent-soft);color:var(--accent-text)}
+.cockpit-voice__mic.is-listening{background:var(--accent);color:var(--on-accent);animation:cockpit-listening 1.2s ease-in-out infinite alternate}
+.cockpit-voice p{display:grid;gap:3px;min-width:0;margin:0}
+.cockpit-voice strong{display:-webkit-box;overflow:hidden;font-size:20px;font-weight:700;line-height:1.2;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.cockpit-voice small{overflow:hidden;color:var(--muted);font-size:14px;text-overflow:ellipsis;white-space:nowrap}
+.cockpit-voice>div{display:flex;grid-column:1/-1;gap:10px}
+.cockpit-voice .cockpit-button{flex:1;width:auto;min-height:62px;font-size:17px}
+.cockpit-main--inside .cockpit-voice{right:auto;bottom:70px;width:min(620px,calc(100% - 20px))}
+.cockpit-center-stage:has(.cockpit-voice) .cockpit-map-actions{display:none}
+
+/* En marcha, lo que no se puede tocar se apaga. */
+.cockpit-shell--locked .cockpit-header .cockpit-icon-button,.cockpit-shell--locked .cockpit-drive-mode button:not(.is-active),.cockpit-shell--locked .cockpit-tabs button:not(.is-active),.cockpit-shell--locked .cockpit-drive-actions .cockpit-icon-button{opacity:.4}
 
 /* El coche sobre el mapa. */
 .cockpit-vehicle-pin{position:relative;display:flex;flex-direction:column;align-items:center;width:44px;height:58px;filter:drop-shadow(0 6px 7px #000b);pointer-events:none}
@@ -339,6 +359,11 @@ p.cockpit-alert{margin:0}
 .cockpit-quick-actions button{display:grid;place-items:center;align-content:center;gap:5px;min-height:62px;padding:0;border:0;border-radius:15px;background:transparent;color:var(--text);font-size:12px;font-weight:600}
 .cockpit-quick-actions button:hover{background:var(--surface-3)}
 .cockpit-quick-actions .cockpit-icon{color:var(--accent-text)}
+.cockpit-quick-actions--moving{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr)}
+.cockpit-shell .cockpit-quick-actions--moving button{font-size:14px;font-weight:700}
+.cockpit-quick-actions--moving button:first-child{background:var(--accent);color:var(--on-accent)}
+.cockpit-quick-actions--moving button:first-child .cockpit-icon{color:inherit}
+.cockpit-quick-actions--moving button:last-child .cockpit-icon{color:var(--danger)}
 
 /* ---------- Menú ---------- */
 .cockpit-drawer-layer{position:fixed;z-index:20;inset:0}

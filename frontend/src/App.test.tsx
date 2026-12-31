@@ -44,6 +44,8 @@ const openSos = () => {
 beforeEach(() => {
   vi.useFakeTimers()
   localStorage.clear()
+  // Estas pruebas tocan la pantalla con el coche andando: el bloqueo en marcha tiene las suyas.
+  localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: false }))
   watchers = new Map()
   osrmCalls = 0
   osrmOnline = true

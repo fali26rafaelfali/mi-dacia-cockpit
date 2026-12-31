@@ -8,6 +8,8 @@ export const OPENFREEMAP_LIBERTY =
 export const MAPTERHORN_TILEJSON =
   'https://tiles.mapterhorn.com/tilejson.json'
 export const OSRM_BASE_URL = 'https://router.project-osrm.org'
+/** De reserva. No vale routing.openstreetmap.de: es la misma máquina que el de arriba con otro nombre. */
+export const VALHALLA_BASE_URL = 'https://valhalla1.openstreetmap.de'
 
 /**
  * Trazado local deliberadamente curvo y razonable. Mantiene la demo operativa

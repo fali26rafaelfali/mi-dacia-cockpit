@@ -16,6 +16,18 @@ export function rainPhrase({ distanceM, snow }: RainAhead): string | null {
 }
 export const speedPhrase = (kph: number) => `Has pasado de ${kph} kilómetros por hora`
 
+const CAMERA_PLACES: [fromM: number, text: string][] = [[750, 'a un kilómetro'], [400, 'a 500 metros'], [150, 'a 300 metros'], [0, 'muy cerca']]
+const sayCamera = (section: boolean, place: string) => `Radar ${section ? 'de tramo' : 'fijo'} ${place}`
+export const cameraPhrase = (section: boolean, distanceM: number) => sayCamera(section, CAMERA_PLACES.find(([fromM]) => distanceM >= fromM)![1])
+export const SECTION_START_PHRASE = 'Empieza el radar de tramo'
+export const SECTION_END_PHRASE = 'Fin del radar de tramo'
+export const zonePhrase = (forbidden: boolean) => `Vas a entrar en una zona de bajas emisiones. ${forbidden ? 'Este coche no tiene etiqueta' : 'Comprueba si este coche puede'}`
+/** Las dice la voz de la tablet hasta que se graben: entonces pasan a `phrasesToRecord`. */
+export const NOT_RECORDED = [
+  ...[false, true].flatMap((section) => CAMERA_PLACES.map(([, place]) => sayCamera(section, place))),
+  SECTION_START_PHRASE, SECTION_END_PHRASE, zonePhrase(true), zonePhrase(false),
+]
+
 /** Los demás pueblos los dice la voz de la tablet. */
 const TOWNS = [
   // Provincia de Cádiz

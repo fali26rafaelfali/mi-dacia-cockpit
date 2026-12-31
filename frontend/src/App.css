@@ -132,6 +132,7 @@
 
 /* Aviso de mantenimiento en la tarjeta del coche. */
 .cockpit-alert{display:flex;align-items:center;gap:9px;min-height:42px;padding:4px 10px 4px 12px;border:1px solid var(--accent-graphic);border-radius:13px;background:var(--accent-soft);color:var(--accent-text);font-size:13px;text-align:left}
+p.cockpit-alert{margin:0}
 .cockpit-alert span{display:grid;flex:1;min-width:0;line-height:1.25}
 .cockpit-alert--critical{border-color:var(--danger-graphic);background:var(--danger-soft);color:var(--danger)}
 

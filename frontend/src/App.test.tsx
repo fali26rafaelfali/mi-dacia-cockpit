@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import App from './App'
 import { FALLBACK_ROUTE, LA_LINEA } from './features/demo/constants'
+import { commonDevice, kia, leon } from './features/obd/fakeCar'
 import { distanceBetween } from './features/map/route'
 import type { Coordinate } from './features/map/types'
 
@@ -211,6 +212,44 @@ test('la cabecera dice lo que hay conectado de verdad', async () => {
   expect(status()).toBe('Buscando GPS…')
   await sendFix(-5.40, 36.23)
   expect(status()).toBe('GPS activo · sin OBD')
+})
+
+test('con adaptador no dice que el coche está conectado hasta que contesta', async () => {
+  const car = { ...leon(), ignition: false }
+  Object.assign(navigator, { bluetooth: { requestDevice: async () => commonDevice(car) } })
+  render(<App />)
+  await wait(100)
+  const status = () => document.querySelector('.cockpit-header__status')!.textContent
+  fireEvent.click(screen.getByRole('tab', { name: /Motor/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Conectar OBD Bluetooth' }))
+  await wait(200)
+  await sendFix(-5.40, 36.23)
+  expect(status()).toBe('Buscando el coche…')
+  await wait(13_000)
+  expect(status()).toBe('El coche no contesta')
+  expect(screen.getByRole('status', { name: '' }).textContent).toContain('Pon el contacto')
+  // Mientras el coche no hable, la velocidad sale del GPS.
+  await sendFix(-5.40, 36.23)
+  expect(screen.getByLabelText('Velocidad: 54 km/h')).toBeTruthy()
+  car.ignition = true
+  await wait(22_000)
+  expect(status()).toBe('Vehículo conectado')
+  expect(screen.getByLabelText('Motor: 800 rpm')).toBeTruthy()
+  expect(screen.getByLabelText('Velocidad: 50 km/h')).toBeTruthy()
+  // El León no da el nivel del depósito: no se inventa la autonomía.
+  expect(screen.queryByText('Autonomía')).toBeNull()
+})
+
+test('la autonomía por OBD es la del coche que se lleva', async () => {
+  localStorage.setItem('cockpit_settings', JSON.stringify({ car: 'kia', fuelType: 'diesel' }))
+  Object.assign(navigator, { bluetooth: { requestDevice: async () => commonDevice(kia()) } })
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByRole('tab', { name: /Motor/ }))
+  fireEvent.click(screen.getByRole('button', { name: 'Conectar OBD Bluetooth' }))
+  await wait(8_000)
+  // Medio depósito de 58 litros.
+  expect(screen.getByText('Autonomía').nextElementSibling!.textContent).toBe('416 km')
 })
 
 test('mirar dónde aparqué no borra lo guardado y solo guarda posiciones de GPS', async () => {

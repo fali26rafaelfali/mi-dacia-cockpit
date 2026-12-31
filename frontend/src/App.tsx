@@ -21,7 +21,7 @@ import { RefuelsDialog } from './components/RefuelsDialog'
 import { SettingsDialog } from './components/SettingsDialog'
 import { TripDialog, type TollsAhead } from './components/TripDialog'
 import { TripNotice } from './components/TripNotice'
-import { CARS } from './core/cars'
+import { CARS, rangeKm } from './core/cars'
 import { fileStamp, formatKm } from './core/format'
 import { cockpitStorage } from './core/storage'
 import type { CockpitSettings, Destination, FuelStation, Places, TrackPoint, UnfinishedTrip } from './core/types'
@@ -170,7 +170,9 @@ function App() {
   // Al seguir solo un viaje la única ruta que hace falta es la suya.
   useEffect(() => auto ? undefined : loadDemoRoute(), [auto, loadDemoRoute])
 
-  const telemetryMode = driveMode === 'demo' ? 'demo' : obd.connected ? 'obd' : 'gps'
+  /** Hay adaptador y además el coche contesta. */
+  const carTalks = obd.connected && obd.car === 'live'
+  const telemetryMode = driveMode === 'demo' ? 'demo' : carTalks ? 'obd' : 'gps'
   const speed = driveMode === 'real' && obd.data.speedKph !== undefined ? obd.data.speedKph : drive.telemetry.speedKph
   useSpeedWarning(speed, settings.speedWarningKph, speak)
   const rpm = driveMode === 'demo' ? speed ? 850 + speed * 31 : 0 : telemetryMode === 'obd' ? obd.data.rpm : undefined
@@ -217,7 +219,7 @@ function App() {
     : real.offRoute ? { title: 'Fuera de ruta', detail: rerouting ? 'Recalculando ruta…' : rerouteFailed ? 'No se pudo recalcular, reintentando' : 'Se recalculará enseguida' }
     : { title: 'Esperando señal GPS', detail: 'La guía empezará al tener tu posición' }
   const distanceLabel = !navigation.maneuver ? 'Fin de la ruta' : `${guidance.approachingTurn ? 'En' : 'Durante'} ${navigation.distanceLabel}`
-  const rangeKm = Math.round(fuelPercent / 100 * 675)
+  const rangeLeftKm = rangeKm(settings.car, settings.fuelType, fuelPercent)
   /** Se ha elegido a dónde ir: no es la ruta de prueba. */
   const chosen = destination !== DEMO_DESTINATION
   /** Hay un viaje al que añadirle paradas. En la demo vale también la ruta de prueba. */
@@ -235,8 +237,9 @@ function App() {
     ? '–'
     : new Date(clock.getTime() + remainingSeconds * 1000).toLocaleTimeString('es-ES', { hour: '2-digit', minute: '2-digit' })
   const headerStatus = driveMode === 'demo' ? { label: 'Modo demo', connected: false }
-    : obd.connected ? { label: 'Vehículo conectado', connected: true }
+    : carTalks ? { label: 'Vehículo conectado', connected: true }
     : real.error ? { label: 'Sin GPS', connected: false }
+    : obd.connected ? { label: obd.car === 'silent' ? 'El coche no contesta' : 'Buscando el coche…', connected: false }
     : real.hasFix ? { label: 'GPS activo · sin OBD', connected: true }
     : { label: 'Buscando GPS…', connected: false }
 
@@ -393,6 +396,7 @@ function App() {
     lastGuidanceRef.current = null
   }
   const toggleObd = async () => {
+    if (obd.connecting) return
     if (obd.connected) { obd.disconnect(); return }
     const connected = await obd.connect()
     if (connected) {
@@ -655,8 +659,8 @@ function App() {
         </div>
         <StatusStrip items={[
           ...(driveMode === 'real' ? [{ id: 'gps', label: 'GPS', value: real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: 'locate' as const }] : []),
-          ...(driveMode === 'demo' || (obd.connected && obd.data.fuelPercent !== undefined) ? [{ id: 'range', label: 'Autonomía', value: `${rangeKm} km`, icon: 'fuel' as const }] : []),
-          { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : obd.connected ? 'Conectado' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug' },
+          ...(driveMode === 'demo' || (carTalks && obd.data.fuelPercent !== undefined) ? [{ id: 'range', label: 'Autonomía', value: `${rangeLeftKm} km`, icon: 'fuel' as const }] : []),
+          { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : carTalks ? 'Conectado' : obd.connected ? obd.car === 'silent' ? 'No contesta' : 'Buscando' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug' },
         ]} />
       </Header>
       <section className={insideCar ? 'cockpit-main cockpit-main--inside' : 'cockpit-main'}>
@@ -699,9 +703,9 @@ function App() {
         <aside className="cockpit-right-rail">
           <Tabs activeTab={tab} onChange={setTab} />
           <div className="cockpit-tab-content" id={`cockpit-panel-${tab}`} role="tabpanel" aria-labelledby={`cockpit-tab-${tab}`}>
-            {tab === 'drive' && <VehicleStatus car={settings.car} journey={{ destination: shownLabels.to, remainingKm: onRoute ? remainingKm : null, progress: drive.telemetry.progress, elapsedS: drive.telemetry.elapsedS, averageKmh, altitudeM }} dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} alerts={alerts.map(({ kind, label, text, level }) => ({ id: kind, title: label, description: text, level: level === 'overdue' ? 'critical' : 'warning' }))} onAlertsClick={() => setDialog('maintenance')} backupDays={backupDays} onBackupClick={() => setDialog('backup')} />}
+            {tab === 'drive' && <VehicleStatus car={settings.car} journey={{ destination: shownLabels.to, remainingKm: onRoute ? remainingKm : null, progress: drive.telemetry.progress, elapsedS: drive.telemetry.elapsedS, averageKmh, altitudeM }} dataMode={telemetryMode} fuelPercent={driveMode === 'demo' ? fuelPercent : obd.data.fuelPercent} rangeKm={rangeLeftKm} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} tripKm={tripKm} alerts={alerts.map(({ kind, label, text, level }) => ({ id: kind, title: label, description: text, level: level === 'overdue' ? 'critical' : 'warning' }))} onAlertsClick={() => setDialog('maintenance')} backupDays={backupDays} onBackupClick={() => setDialog('backup')} />}
             {tab === 'trip' && <TripPanel dataMode={telemetryMode} onReset={resetTrip} trip={{ distanceKm: tripKm, durationMinutes, durationSeconds: drive.telemetry.elapsedS, averageKmh: Math.round(averageKmh), maxSpeedKmh: driveMode === 'real' ? real.maxSpeedKph : demoMaxSpeedRef.current, consumptionL100Km: driveMode === 'demo' ? averageConsumption : measuredConsumption ?? 0, consumedLiters: driveMode === 'demo' ? consumedLiters : 0, costEuro: driveMode === 'demo' ? consumedLiters * 1.72 : tripKm * (measuredConsumption ?? 0) / 100 * lastFuelPrice, gear: driveMode === 'demo' ? estimatedGear : '–', headingDeg: drive.telemetry.bearingDeg, altitudeM: driveMode === 'real' ? altitudeM ?? undefined : undefined, ecoScore: driveMode === 'demo' ? ecoScore : undefined }} />}
-            {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} />}
+            {tab === 'engine' && <EnginePanel dataMode={telemetryMode} coolantC={driveMode === 'demo' ? coolantC : obd.data.coolantC} oilC={driveMode === 'demo' ? oilC : obd.data.oilC} instantConsumption={driveMode === 'demo' ? instantConsumption : undefined} averageConsumption={driveMode === 'demo' ? averageConsumption : undefined} ecoScore={driveMode === 'demo' ? ecoScore : undefined} batteryVoltage={driveMode === 'demo' ? batteryVoltage : obd.data.batteryVoltage} engineLoadPercent={driveMode === 'demo' ? engineLoad : obd.data.engineLoadPercent} throttlePercent={driveMode === 'demo' ? throttle : obd.data.throttlePercent} intakeC={driveMode === 'demo' ? 21 : obd.data.intakeC} runtimeSeconds={driveMode === 'demo' ? drive.telemetry.elapsedS : undefined} onConnect={() => { void toggleObd() }} connectLabel={obd.connecting ? 'Conectando con OBD…' : obd.connected ? `Desconectar ${obd.deviceName}` : 'Conectar OBD Bluetooth'} obdError={obd.error} waitingCar={obd.connected && obd.car !== 'live' ? obd.car : undefined} />}
           </div>
           <QuickActions actions={[{ id: 'route', label: 'Ruta', icon: 'route', onClick: () => setDialog('route') }, { id: 'fuel', label: 'Combustible', icon: 'fuel', onClick: () => setDialog('fuel') }, { id: 'parking', label: 'Aparcar', icon: 'parking', onClick: () => setDialog('parking') }, { id: 'food', label: 'Comer', icon: 'food', onClick: () => setDialog('food') }]} />
         </aside>

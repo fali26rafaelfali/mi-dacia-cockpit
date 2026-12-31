@@ -29,6 +29,8 @@ function Tile({ icon, label, value, unit, ratio, wide = false }: { icon: IconNam
 
 export interface VehicleStatusProps {
   car: CarId
+  /** Conduciendo no se enseñan recordatorios: ni se pueden tocar ni son para ese momento. */
+  driving?: boolean
   dataMode?: 'demo' | 'gps' | 'obd'
   fuelPercent?: number
   rangeKm: number
@@ -63,6 +65,7 @@ const shortDuration = (seconds: number) => {
 
 export function VehicleStatus({
   car,
+  driving = false,
   dataMode = 'demo',
   fuelPercent,
   rangeKm,
@@ -88,10 +91,10 @@ export function VehicleStatus({
           {alerts.length ? alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos` : dataMode === 'obd' ? 'OBD real' : engineAvailable ? 'Todo correcto' : 'GPS real'}
         </span>
       </div>
-      {alerts.length > 0 && <button type="button" className={`cockpit-alert cockpit-alert--${alerts[0].level}`} onClick={onAlertsClick}>
+      {!driving && alerts.length > 0 && <button type="button" className={`cockpit-alert cockpit-alert--${alerts[0].level}`} onClick={onAlertsClick}>
         <Icon name="wrench" size={18} /><span><strong>{alerts[0].title}</strong> {alerts[0].description}</span>{alerts.length > 1 && <b>+{alerts.length - 1}</b>}<Icon name="chevron" size={16} />
       </button>}
-      {backupDays !== null && <button type="button" className="cockpit-alert" onClick={onBackupClick}>
+      {!driving && backupDays !== null && <button type="button" className="cockpit-alert" onClick={onBackupClick}>
         <Icon name="backup" size={18} /><span><strong>Copia de seguridad</strong> {backupDays} días de datos sin guardar</span><Icon name="chevron" size={16} />
       </button>}
       <Car3D car={car} />
@@ -144,12 +147,11 @@ export interface DriveHudProps {
   /** Un radar o una zona de bajas emisiones que está al llegar. */
   roadAlert?: { icon: IconName; title: string; detail?: string } | null
   destination: string
-  /** «1 parada», si las hay antes de llegar. */
-  stops?: string
+  /** «1 parada · peaje · bajas emisiones», lo que haya antes de llegar. */
+  onTheWay?: string
   arrivalTime: string
   /** null mientras no se sabe. */
   remainingKm: number | null
-  headingDeg: number
   lanes?: RouteLane[]
   /** Al tocar la barra de llegada. */
   onTripClick?: () => void
@@ -163,10 +165,7 @@ const laneIcon = (indications: string[]): IconName => {
   return 'straight'
 }
 
-const COMPASS = ['N', 'NE', 'E', 'SE', 'S', 'SO', 'O', 'NO']
-const compassPoint = (degrees: number) => COMPASS[Math.round((((degrees % 360) + 360) % 360) / 45) % 8]
-
-export function DriveHud({ notice, instruction, distanceLabel, arrow, then, roadAlert, destination, stops, arrivalTime, remainingKm, headingDeg, lanes = [], onTripClick }: DriveHudProps) {
+export function DriveHud({ notice, instruction, distanceLabel, arrow, then, roadAlert, destination, onTheWay, arrivalTime, remainingKm, lanes = [], onTripClick }: DriveHudProps) {
   return (
     <section className="cockpit-drive-hud" aria-labelledby="route-title">
       <div className={notice ? 'cockpit-turn cockpit-turn--notice' : 'cockpit-turn'}>
@@ -181,8 +180,7 @@ export function DriveHud({ notice, instruction, distanceLabel, arrow, then, road
       <button type="button" className="cockpit-eta" title="Paradas, peajes y hora de llegada" onClick={onTripClick}>
         <span><small>Llegada</small><strong>{arrivalTime}</strong></span>
         <span><small>Restantes</small><strong>{remainingKm === null ? NO_DATA : `${decimal(remainingKm)} km`}</strong></span>
-        <span><small>Destino{stops && <b> · {stops}</b>}</small><strong>{destination}</strong></span>
-        <span><small>Rumbo</small><strong>{compassPoint(headingDeg)} {Math.round(headingDeg)}°</strong></span>
+        <span><small>Destino{onTheWay && <b> · {onTheWay}</b>}</small><strong>{destination}</strong></span>
       </button>
     </section>
   )

@@ -4,14 +4,17 @@ import App from './App'
 import { FALLBACK_ROUTE } from './features/demo/constants'
 import { distanceBetween } from './features/map/route'
 import type { AlertData } from './features/alerts/data'
+import { weatherOf } from './features/map/MapEnvironment'
 import type { RainAhead } from './features/map/routeWeather'
+import type { ShownWeather } from './features/map/weatherDrive'
 import type { Coordinate } from './features/map/types'
 
 /** El viaje en curso: paradas, peajes, seguir solo, aparcar solo y hablar con la app. */
 
 let rainAhead: (rain: RainAhead | null) => void
 let altitudeIs: (metres: number | null) => void
-vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ onRainAhead, onAltitude }: { onRainAhead: typeof rainAhead; onAltitude: typeof altitudeIs }) => { rainAhead = onRainAhead; altitudeIs = onAltitude; return null } }))
+let weatherIs: (shown: ShownWeather) => void
+vi.mock('./features/map/CockpitMap', () => ({ CockpitMap: ({ onRainAhead, onAltitude, onWeather }: { onRainAhead: typeof rainAhead; onAltitude: typeof altitudeIs; onWeather: typeof weatherIs }) => { rainAhead = onRainAhead; altitudeIs = onAltitude; weatherIs = onWeather; return null } }))
 
 /** El navegador no deja sonar nada hasta que se toca la pantalla. */
 let voiceBlocked = false
@@ -371,6 +374,36 @@ test('dice dónde va a llover una vez, no cada vez que cambia', async () => {
   expect(rains()).toEqual(['Puede llover en unos 5 kilómetros'])
   act(() => rainAhead({ distanceM: 3_000, snow: false }))
   expect(rains()).toHaveLength(1)
+})
+
+test('el tiempo de por donde va el coche sale junto a la hora, en la demo y con el GPS', async () => {
+  render(<App />)
+  await wait(100)
+  const shown = () => screen.queryByLabelText('Tiempo por donde va el coche')
+  // Lo que no se sabe no se enseña.
+  expect(shown()).toBeNull()
+  act(() => weatherIs({ weather: weatherOf(0, 12.4, true), failed: false, notice: null, ahead: null }))
+  expect(shown()!.textContent).toBe('12 °CDespejado')
+  expect(shown()!.nextElementSibling!.tagName).toBe('TIME')
+  act(() => weatherIs({ weather: weatherOf(3, 11, true), failed: false, notice: 'Lluvia en unos 5 km', ahead: { distanceM: 5_000, snow: false } }))
+  expect(shown()!.textContent).toBe('11 °CLluvia en unos 5 km')
+  act(() => weatherIs({ weather: weatherOf(61, 10, true), failed: false, notice: null, ahead: null }))
+  expect(shown()!.textContent).toBe('10 °CLluvia')
+  cleanup()
+  await goToTaller()
+  expect(isReal()).toBe(true)
+  act(() => weatherIs({ weather: weatherOf(71, -1.6, true), failed: false, notice: null, ahead: null }))
+  expect(shown()!.textContent).toBe('-2 °CNieve')
+  // Al retomar un viaje el mapa aún es el de la demo: ese tiempo no es el de aquí.
+  cleanup()
+  leaveHalfway(3)
+  render(<App />)
+  await wait(100)
+  act(() => weatherIs({ weather: weatherOf(0, 20, true), failed: false, notice: null, ahead: null }))
+  expect(shown()).toBeNull()
+  await sendFix(HERE)
+  await wait(1_500)
+  expect(shown()!.textContent).toBe('20 °CDespejado')
 })
 
 test('el destino se dice de viva voz', async () => {

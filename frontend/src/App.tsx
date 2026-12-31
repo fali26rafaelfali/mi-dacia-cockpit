@@ -38,6 +38,7 @@ import { LA_LINEA, SAN_ROQUE } from './features/demo/constants'
 import { stationPlace } from './features/fuel/stationsAhead'
 import { createFallbackRoute, distanceBetween, fetchDemoRoute } from './features/map/route'
 import type { RainAhead } from './features/map/routeWeather'
+import type { ShownWeather } from './features/map/weatherDrive'
 import { describeTolls, tollLengthM, tollsAhead } from './features/map/tolls'
 import { useTolls } from './features/map/useTolls'
 import { findRoute } from './features/offline/findRoute'
@@ -116,6 +117,7 @@ function App() {
   const [zoneSeen, setZoneSeen] = useState('')
   const [rain, setRain] = useState<RainAhead | null>(null)
   const [altitudeM, setAltitudeM] = useState<number | null>(null)
+  const [weather, setWeather] = useState<ShownWeather | null>(null)
   const [rerouting, setRerouting] = useState(false)
   const [rerouteFailed, setRerouteFailed] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(unfinished && !auto ? 'resume' : null)
@@ -712,7 +714,7 @@ function App() {
 
   return (
     <main className={`cockpit-shell${hudMode ? ' cockpit-shell--hud' : ''}${locked ? ' cockpit-shell--locked' : ''}`} data-theme={resolvedTheme} onClickCapture={guardTouch}>
-      <Header time={clock} title={`Mi ${car.brand}`} profileName={car.model} connected={headerStatus.connected} statusLabel={headerStatus.label} onMenuClick={() => setMenuOpen(true)}>
+      <Header time={clock} title={`Mi ${car.brand}`} profileName={car.model} connected={headerStatus.connected} statusLabel={headerStatus.label} weather={awaitingRoute ? null : weather} onMenuClick={() => setMenuOpen(true)}>
         <div className="cockpit-segmented cockpit-drive-mode" role="group" aria-label="Modo de conducción">
           <button className={driveMode === 'demo' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'demo'} onClick={() => setDriveMode('demo')}>DEMO</button>
           <button className={driveMode === 'real' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'real'} onClick={planned ? startPlanned : () => setDriveMode('real')}>REAL GPS</button>
@@ -720,7 +722,7 @@ function App() {
         <StatusStrip items={[
           ...(driveMode === 'real' ? [{ id: 'gps', label: 'GPS', value: real.hasFix ? `±${Math.round(real.accuracyM ?? 0)} m` : 'Buscando', icon: 'locate' as const }] : []),
           ...(driveMode === 'demo' || (carTalks && obd.data.fuelPercent !== undefined) ? [{ id: 'range', label: 'Autonomía', value: `${rangeLeftKm} km`, icon: 'fuel' as const }] : []),
-          { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : carTalks ? 'Conectado' : obd.connected ? obd.car === 'silent' ? 'No contesta' : 'Buscando' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug' },
+          { id: 'obd', label: 'OBD', value: obd.connecting ? 'Conectando' : carTalks ? 'Conectado' : obd.connected ? obd.car === 'silent' ? 'No contesta' : 'Buscando' : obd.supported ? 'Disponible' : 'No compatible', icon: 'plug', repeated: obd.connected },
         ]} />
       </Header>
       <section className={insideCar ? 'cockpit-main cockpit-main--inside' : 'cockpit-main'}>
@@ -743,7 +745,7 @@ function App() {
           </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap carId={settings.car} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM}
+          <CockpitMap carId={settings.car} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM} onWeather={setWeather}
             dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} then={guidance.approachingTurn ? getThenInstruction(route, navigation) : null} roadAlert={roadAlert} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={shownLabels.to} onTheWay={onTheWay} onTripClick={() => setDialog('trip')} arrivalTime={arrivalTime} remainingKm={remainingKm} />
           {voiceOpen ? <VoiceDestination places={places} near={drive.telemetry.coordinate} lastKnown={real.lastFix} onGo={(here, to) => goFromHere(here, to, stops)} onListening={noteListening} speak={speakAlert} onClose={() => setVoiceOpen(false)} />

@@ -216,6 +216,10 @@
 .cockpit-turn--notice small{color:var(--muted);font-size:14px;font-weight:600}
 .cockpit-turn--notice .cockpit-turn__text{direction:ltr}
 .cockpit-turn--notice h2{order:-1}
+.cockpit-turn__then{display:flex;grid-column:1/-1;align-items:center;gap:8px;min-width:0;margin:9px 0 0;padding-top:8px;border-top:1px solid var(--line);font-size:15px}
+.cockpit-turn__then span{flex:none;color:var(--muted);font-weight:600}
+.cockpit-turn__then .cockpit-icon{flex:none;color:var(--accent-text)}
+.cockpit-turn__then strong{overflow:hidden;flex:1;text-overflow:ellipsis;white-space:nowrap}
 .cockpit-lanes{display:flex;grid-column:1/-1;flex-wrap:wrap;gap:6px;margin-top:10px;padding-top:10px;border-top:1px solid var(--line)}
 .cockpit-lanes span{display:grid;place-items:center;width:38px;height:36px;border-radius:10px;background:var(--surface-2);color:var(--muted)}
 .cockpit-lanes span.is-valid{background:var(--accent);color:var(--on-accent)}
@@ -358,6 +362,11 @@
 .cockpit-dialog p{margin:0;font-size:15px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
 .cockpit-dialog ul:not([role]){display:grid;gap:6px;margin:0;padding-left:20px;font-size:15px;line-height:1.45}
 .cockpit-dialog p.cockpit-dialog__note{color:var(--muted);font-size:13px}
+/* Se contesta en el coche: letra y botones grandes. */
+.cockpit-resume p{display:grid;gap:2px;font-size:17px}
+.cockpit-resume p strong{font-size:23px;line-height:1.25}
+.cockpit-resume p small{color:var(--muted);font-size:15px}
+.cockpit-resume .cockpit-button{min-height:64px;font-size:18px}
 .cockpit-dialog p.cockpit-dialog__ok{padding:10px 12px;border-radius:12px;background:var(--ok-soft);color:var(--ok);font-size:14px}
 .cockpit-dialog p.cockpit-dialog__error{padding:10px 12px;border-radius:12px;background:var(--danger-soft);color:var(--danger);font-size:14px}
 
@@ -475,6 +484,8 @@
   .cockpit-segmented{padding:3px}
   .cockpit-card{gap:10px;padding:12px}
   .cockpit-alert~.cockpit-car-3d{min-height:52px}
+  /* Con dos avisos no cabe todo: antes la foto del coche que los datos. */
+  .cockpit-alert+.cockpit-alert~.cockpit-car-3d{display:none}
   .cockpit-tile{gap:2px;padding:7px 10px}
   .cockpit-tile strong{font-size:18px}
   .cockpit-fuel .cockpit-bar{margin:6px 0}

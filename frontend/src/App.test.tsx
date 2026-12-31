@@ -837,3 +837,160 @@ test('se entra en el coche desde el mapa y se sale con un toque, sin perder las 
   expect(screen.getByRole('button', { name: 'Entrar en el coche' })).toBeTruthy()
   expect(document.querySelector('.cockpit-main--inside')).toBeNull()
 })
+
+const TALLER = { label: 'Taller', address: 'Calle Inventada 5', coordinate: [-5.35, 36.25] }
+const savedDestination = () => JSON.parse(localStorage.getItem('cockpit_active_destination') ?? 'null')
+const leaveHalfway = (minutesAgo = 5) => localStorage.setItem('cockpit_active_destination', JSON.stringify({ ...TALLER, at: Date.now() - minutesAgo * 60_000 }))
+const offer = () => screen.queryByRole('dialog', { name: '¿Seguimos el viaje?' })
+const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
+const heading = () => document.querySelector('.cockpit-drive-hud h2')!.textContent
+const remaining = () => screen.getByText('Restantes').nextElementSibling!.textContent
+
+test('si la app se cierra a mitad de viaje, al abrirla se sigue hacia el mismo destino con un toque', async () => {
+  localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ ...TALLER, at: 1 }] }))
+  const first = render(<App />)
+  await wait(100)
+  expect(offer()).toBeNull()
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: /^Taller/ }))
+  await answerPosition(-5.40, 36.23)
+  await driveOffRoute(0, 90)
+  const km = tripKm()
+  expect(km).toBeGreaterThan(1)
+  expect(savedDestination()).toMatchObject(TALLER)
+  // Se va refrescando: si no, un viaje de más de 4 horas se daría por viejo.
+  expect(Date.now() - savedDestination().at).toBeLessThan(61_000)
+  // Android la cierra de golpe, sin avisar.
+  const kept = Object.entries(localStorage)
+  first.unmount()
+  localStorage.clear()
+  for (const [key, value] of kept) localStorage.setItem(key, value)
+  await wait(20 * 60_000)
+
+  const spoken: string[] = []
+  vi.stubGlobal('SpeechSynthesisUtterance', class { text: string; constructor(text: string) { this.text = text } })
+  vi.stubGlobal('speechSynthesis', { speak: ({ text }: { text: string }) => { spoken.push(text) }, cancel: () => undefined, getVoices: () => [] })
+  render(<App />)
+  await wait(100)
+  expect(offer()!.textContent).toContain('Ibas a TallerCalle Inventada 5')
+  expect(isReal()).toBe(false)
+  // Un roce fuera de la ventana no puede borrar el destino.
+  fireEvent.mouseDown(document.querySelector('.cockpit-dialog-layer')!)
+  expect(offer()).not.toBeNull()
+
+  osrmUrls = []
+  press('Seguir')
+  expect(offer()).toBeNull()
+  expect(isReal()).toBe(true)
+  await wait(3_000)
+  expect(heading()).toBe('Esperando señal GPS')
+  expect(osrmUrls).toEqual([])
+  // Mientras no hay ruta nueva no se enseña ni se dice nada de la de la demo.
+  expect([remaining(), arrival()]).toEqual(['–', '–'])
+  expect(screen.getAllByText('Ubicación actual → Taller').length).toBeGreaterThan(0)
+  await sendFix(-5.38, 36.24)
+  expect(heading()).toBe('Hacia Taller')
+  expect(spoken).toEqual([])
+  await wait(1_500)
+  expect(osrmUrls).toHaveLength(1)
+  expect(osrmUrls[0]).toContain('/driving/-5.38,36.24;-5.35,36.25?')
+  expect(heading()).toBe('Continúa recto por Calle Real')
+  expect(remaining()).toMatch(/^2,9 km$/)
+  expect(tripKm()).toBeCloseTo(km, 1)
+  expect(savedDestination()).toMatchObject(TALLER)
+})
+
+test('al retomar sin cobertura sigue pidiendo la ruta sola hasta que vuelve', async () => {
+  leaveHalfway()
+  render(<App />)
+  await wait(100)
+  osrmOnline = false
+  press('Seguir')
+  await sendFix(-5.38, 36.24)
+  await wait(2_000)
+  expect(heading()).toBe('Hacia Taller')
+  expect(screen.getByText('No se pudo calcular la ruta, reintentando')).toBeTruthy()
+  // Elegir otro sitio tampoco sale sin red, y no deja parado el viaje que se estaba retomando.
+  openRoutes()
+  fireEvent.click(screen.getByRole('button', { name: 'Tarifa' }))
+  await wait(1_000)
+  expect(screen.getByRole('alert')).toBeTruthy()
+  press('Cerrar')
+  osrmOnline = true
+  await wait(20_000)
+  expect(osrmUrls.at(-1)).toContain('/driving/-5.38,36.24;-5.35,36.25?')
+  expect(heading()).toBe('Continúa recto por Calle Real')
+})
+
+test('al llegar se olvida el destino, y ni la demo ni un viaje viejo se ofrecen', async () => {
+  leaveHalfway()
+  const arriving = render(<App />)
+  await wait(100)
+  press('Seguir')
+  await sendFix(-5.38, 36.24)
+  await wait(1_500)
+  expect(savedDestination()).not.toBeNull()
+  // A unos 110 metros: aparcado en la calle de al lado.
+  await sendFix(-5.3512, 36.2503)
+  expect(savedDestination()).toBeNull()
+  arriving.unmount()
+
+  // Conducir sin haber elegido destino no apunta el de la demo.
+  const demo = render(<App />)
+  await wait(100)
+  expect(offer()).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'REAL GPS' }))
+  await driveOffRoute(0, 5)
+  expect(savedDestination()).toBeNull()
+  demo.unmount()
+
+  leaveHalfway(5 * 60)
+  const old = render(<App />)
+  await wait(100)
+  expect(offer()).toBeNull()
+  old.unmount()
+
+  localStorage.setItem('cockpit_active_destination', '{"label":"roto","at":' + Date.now() + '}')
+  const broken = render(<App />)
+  await wait(100)
+  expect(offer()).toBeNull()
+  broken.unmount()
+
+  leaveHalfway()
+  const refused = render(<App />)
+  await wait(100)
+  press('No, gracias')
+  expect(offer()).toBeNull()
+  expect(isReal()).toBe(false)
+  expect(screen.getAllByText('La Línea → San Roque').length).toBeGreaterThan(0)
+  refused.unmount()
+  render(<App />)
+  await wait(100)
+  expect(offer()).toBeNull()
+})
+
+test('recuerda la copia de seguridad al mes de tener datos sin guardar, y se calla al hacerla', async () => {
+  const files = captureDownloads()
+  const old = Date.now() - 34 * 24 * 3_600_000
+  localStorage.setItem('cockpit_refuels', JSON.stringify([{ id: 'a', date: old, liters: 30, totalPrice: 45, pricePerLiter: 1.5, odometerKm: 45_000, fullTank: true }]))
+  const first = render(<App />)
+  await wait(100)
+  const reminder = () => screen.queryByRole('button', { name: /Copia de seguridad.*días de datos sin guardar/ })
+  expect(reminder()!.textContent).toMatch(/3[34] días/)
+  // No es un problema del coche.
+  expect(screen.getByText('Todo correcto')).toBeTruthy()
+  fireEvent.click(reminder()!)
+  expect(dialogText()).toContain('No consta ninguna copia')
+  press('Guardar una copia')
+  expect(files).toHaveLength(1)
+  expect(screen.getByRole('status').textContent).toContain('Copia enviada a las descargas')
+  press('Cerrar')
+  expect(reminder()).toBeNull()
+  first.unmount()
+
+  render(<App />)
+  await wait(100)
+  expect(reminder()).toBeNull()
+  openMenuItem(/Copia de seguridad/)
+  expect(dialogText()).toContain('Última copia: ')
+})

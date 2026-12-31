@@ -240,9 +240,11 @@ export interface EnginePanelProps {
   onConnect?: () => void
   connectLabel?: string
   obdError?: string | null
+  /** Hay adaptador, pero el coche aún no ha contestado o no contesta. */
+  waitingCar?: 'searching' | 'silent'
 }
 
-export function EnginePanel({ dataMode = 'demo', coolantC, oilC, instantConsumption, ecoScore, batteryVoltage, engineLoadPercent, throttlePercent, intakeC, averageConsumption, runtimeSeconds, onConnect, connectLabel = 'Conectar OBD para datos reales', obdError }: EnginePanelProps) {
+export function EnginePanel({ dataMode = 'demo', coolantC, oilC, instantConsumption, ecoScore, batteryVoltage, engineLoadPercent, throttlePercent, intakeC, averageConsumption, runtimeSeconds, onConnect, connectLabel = 'Conectar OBD para datos reales', obdError, waitingCar }: EnginePanelProps) {
   const known = (number: number | undefined) => dataMode === 'gps' ? undefined : number
   const value = (number: number | undefined, decimals = 0) => {
     const reading = known(number)
@@ -256,10 +258,13 @@ export function EnginePanel({ dataMode = 'demo', coolantC, oilC, instantConsumpt
   return (
     <section className="cockpit-card">
       <div className="cockpit-card__heading">
-        <div><h2>Motor</h2><small>{dataMode === 'demo' ? 'Datos de demostración' : dataMode === 'obd' ? 'Datos reales por Bluetooth' : 'Conecta el OBD para ver datos'}</small></div>
-        <span className={dataMode === 'obd' ? 'cockpit-badge cockpit-badge--ok' : 'cockpit-badge'}>{dataMode === 'demo' ? 'Demo' : dataMode === 'obd' ? 'OBD real' : 'Sin OBD'}</span>
+        <div><h2>Motor</h2><small>{dataMode === 'demo' ? 'Datos de demostración' : dataMode === 'obd' ? 'Datos reales por Bluetooth' : waitingCar ? 'Adaptador conectado' : 'Conecta el OBD para ver datos'}</small></div>
+        <span className={dataMode === 'obd' ? 'cockpit-badge cockpit-badge--ok' : 'cockpit-badge'}>{dataMode === 'demo' ? 'Demo' : dataMode === 'obd' ? 'OBD real' : waitingCar ? 'Sin datos' : 'Sin OBD'}</span>
       </div>
       {obdError && <p className="cockpit-gps-error">{obdError}</p>}
+      {dataMode === 'gps' && waitingCar && <p className="cockpit-alert" role="status"><Icon name="plug" size={18} />{waitingCar === 'silent'
+        ? <span><strong>El coche no contesta</strong> Pon el contacto o arranca. Lo sigo intentando solo.</span>
+        : <span><strong>Buscando el coche</strong> Con el contacto puesto. En uno antiguo puede tardar unos segundos.</span>}</p>}
       {onConnect && dataMode !== 'obd' && <button className="cockpit-button cockpit-button--secondary" type="button" onClick={onConnect}><Icon name="plug" size={20} />{connectLabel}</button>}
       <div className="cockpit-tiles">
         <Tile icon="thermometer" label="Refrigerante" value={value(coolantC)} unit="°C" ratio={ratio(coolantC, 40, 120)} />

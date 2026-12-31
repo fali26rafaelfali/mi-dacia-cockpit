@@ -17,6 +17,8 @@ export interface StatusItem {
   value: string
   state?: SystemState
   icon: IconName
+  /** Ya lo dice el estado de al lado: donde no cabe todo, este sobra. */
+  repeated?: boolean
 }
 
 export interface TripData {

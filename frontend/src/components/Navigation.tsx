@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react'
+import type { MapWeather } from '../features/map/MapEnvironment'
 import type { CockpitTab } from './cockpit.types'
 import { DialogFrame } from './DialogFrame'
 import { Icon, type IconName } from './Icon'
@@ -10,11 +11,18 @@ export interface HeaderProps {
   statusLabel: string
   profileName: string
   onMenuClick: () => void
+  /** El tiempo que hace por donde va el coche, junto a la hora. `notice`: «Lluvia en unos 12 km». */
+  weather?: { weather: MapWeather | null; notice: string | null } | null
   /** Controles y datos que van en el centro de la barra. */
   children?: ReactNode
 }
 
-export function Header({ time, title, connected, statusLabel, profileName, onMenuClick, children }: HeaderProps) {
+const weatherIcon = ({ code, isDay, label, wet }: MapWeather): IconName => {
+  if (wet) return label === 'Nieve' ? 'snow' : 'rain'
+  return code === 0 ? isDay ? 'sun' : 'moon' : 'cloud'
+}
+
+export function Header({ time, title, connected, statusLabel, profileName, onMenuClick, weather, children }: HeaderProps) {
   const formattedTime = new Intl.DateTimeFormat('es-ES', { hour: '2-digit', minute: '2-digit' }).format(time)
 
   return (
@@ -32,6 +40,11 @@ export function Header({ time, title, connected, statusLabel, profileName, onMen
         <span className={connected ? 'cockpit-dot cockpit-dot--ok' : 'cockpit-dot'} />
         <span>{statusLabel}</span>
       </div>
+      {weather?.weather && <div className="cockpit-header__weather" role="group" aria-label="Tiempo por donde va el coche">
+        <Icon name={weatherIcon(weather.weather)} size={24} />
+        <strong>{Math.round(weather.weather.temperatureC)} °C</strong>
+        <small className={weather.notice ? 'is-coming' : undefined}>{weather.notice ?? weather.weather.label}</small>
+      </div>}
       <time className="cockpit-header__time" dateTime={time.toISOString()}>{formattedTime}</time>
     </header>
   )

@@ -315,7 +315,7 @@ export function DiagnosticsPanel({ items, lastCheck = 'Ahora', onRunDiagnostics 
 export function StatusStrip({ items }: { items: StatusItem[] }) {
   return (
     <div className="cockpit-status-strip" aria-label="Indicadores rápidos">
-      {items.map((item) => <div key={item.id}><Icon name={item.icon} size={18} /><small>{item.label}</small><strong>{item.value}</strong></div>)}
+      {items.map((item) => <div className={item.repeated ? 'is-repeated' : undefined} key={item.id}><Icon name={item.icon} size={18} /><small>{item.label}</small><strong>{item.value}</strong></div>)}
     </div>
   )
 }

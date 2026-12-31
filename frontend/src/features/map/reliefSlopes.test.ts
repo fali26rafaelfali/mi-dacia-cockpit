@@ -21,7 +21,7 @@ function fakeMap() {
     removeLayer: (id: string) => { order.splice(order.indexOf(id), 1); opacity.delete(id) },
     addSource: (id: string) => sources.add(id), removeSource: (id: string) => sources.delete(id), getSource: (id: string) => sources.has(id) ? { setTiles } : undefined,
     setPaintProperty: (id: string, _: string, value: number) => { opacity.set(id, value); history.push(Object.fromEntries(opacity)) },
-    setLayoutProperty: vi.fn(), setSourceTileLodParams: vi.fn(), isSourceLoaded: () => loaded, once: vi.fn(),
+    setSourceTileLodParams: vi.fn(), isSourceLoaded: () => loaded, once: vi.fn(),
   }
   return { map: map as unknown as MapLibreMap, order, sources, opacity, history, setTiles, load: (value = true) => { loaded = value } }
 }
@@ -87,15 +87,10 @@ test('en marcha siempre falta alguna: no se espera para siempre', () => {
   expect(order).not.toContain('terrain-slopes')
 })
 
-test('con la foto del satélite no se funde nada, y el detalle vale para las dos', () => {
-  const { map, painter, order, setTiles, load } = install()
-  painter.show(false)
-  painter.setLight(cloudy)
-  expect(setTiles).toHaveBeenCalledOnce()
-  expect(order.filter((id) => id.startsWith('terrain'))).toHaveLength(1)
-  painter.show(true)
+test('el detalle elegido vale también para las laderas que se están cargando', () => {
+  const { map, painter, load } = install()
   painter.setLevels(8)
-  painter.setLight(clear)
+  painter.setLight(cloudy)
   expect(vi.mocked(map.setSourceTileLodParams)).toHaveBeenLastCalledWith(8, 3, 'terrain-painted-next')
   load()
   vi.advanceTimersByTime(3_000)

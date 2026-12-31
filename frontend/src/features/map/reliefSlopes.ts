@@ -58,7 +58,6 @@ export class SlopePainter {
   /** La pareja que se ve, y si la otra está cargando o fundiéndose. */
   private shown: 0 | 1 = 0
   private changing: ReturnType<typeof setTimeout> | null = null
-  private visible = true
   private levels: number | null = null
   private readonly comeBack = () => { if (this.missed) this.reload() }
 
@@ -128,12 +127,6 @@ export class SlopePainter {
     return PAIRS.some(({ layer }) => this.map.getLayer(layer))
   }
 
-  /** Con la foto del satélite no se ven. */
-  show(visible: boolean): void {
-    this.visible = visible
-    for (const { layer } of PAIRS) if (this.map.getLayer(layer)) this.map.setLayoutProperty(layer, 'visibility', visible ? 'visible' : 'none')
-  }
-
   /** Niveles de detalle que puede haber a la vez en pantalla. */
   setLevels(levels: number): void {
     this.levels = levels
@@ -150,7 +143,6 @@ export class SlopePainter {
   /** Cambiarlas de una en una dejaba el monte a parches durante un par de segundos. */
   private repaint(): void {
     if (this.changing !== null) return
-    if (!this.visible) return this.reload()
     const { map } = this
     const next = this.shown === 0 ? 1 : 0
     const order = map.getLayersOrder()

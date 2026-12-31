@@ -98,8 +98,8 @@ async function load(url: string, signal: AbortSignal): Promise<{ data: ImageBitm
 
 export interface GroundLook { night: boolean }
 
-/** Pone el suelo del campo. Devuelve cómo cambiarle la luz y cómo quitarlo de la vista, o null si el estilo no es el esperado. */
-export function installGround(map: MapLibreMap, address: typeof dataUrl): { setLook(look: GroundLook): void; show(shown: boolean): void } | null {
+/** Pone el suelo del campo. Devuelve cómo cambiarle la luz, o null si el estilo no es el esperado. */
+export function installGround(map: MapLibreMap, address: typeof dataUrl): { setLook(look: GroundLook): void } | null {
   if (!UNDER.every((layer) => map.getLayer(layer))) return null
   dataUrl = address
   addProtocol(PROTOCOL, ({ url }, { signal }) => load(url, signal))
@@ -120,9 +120,6 @@ export function installGround(map: MapLibreMap, address: typeof dataUrl): { setL
       map.setPaintProperty(LAYER, 'raster-brightness-min', night ? .065 : 0)
       map.setPaintProperty(LAYER, 'raster-brightness-max', night ? .63 : 1)
       map.setPaintProperty(LAYER, 'raster-saturation', night ? -.3 : 0)
-    },
-    show(shown) {
-      map.setLayoutProperty(LAYER, 'visibility', shown ? 'visible' : 'none')
     },
   }
 }

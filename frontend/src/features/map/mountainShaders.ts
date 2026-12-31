@@ -51,8 +51,6 @@ uniform vec4 u_air;
 uniform vec4 u_horizon;
 /** Cuánta noche hay, y luces encendidas. */
 uniform vec2 u_night;
-/** Lo que se oscurece lo más cercano, para casar con la foto del satélite. */
-uniform vec3 u_tint;
 /** Dónde caen los dibujos repetidos, para que sean los mismos que en las laderas de cerca. */
 uniform vec2 u_noiseAt;
 in vec2 v_uv;
@@ -85,7 +83,6 @@ ${detailed ? `  float wild = smoothstep(.06, .2, length(slope)) * land * (1. - s
     float lamps = texture(u_noise, (v_at.xy + u_noiseAt) / 900.).a;
     seen += vec3(1., .74, .42) * smoothstep(.6, .78, lamps) * shape.a * u_night.y;
   }
-  seen *= mix(u_tint, vec3(1.), smoothstep(8000., 26000., metres));
   // El mar refleja más cielo cuanto más lejos. Empieza donde acaba el de MapLibre, para que no haya un escalón.
   vec3 sea = mix(u_water, u_horizon.rgb, .55 * smoothstep(u_air.a, u_air.a + 13000., metres));
   seen = mix(sea, seen, land);

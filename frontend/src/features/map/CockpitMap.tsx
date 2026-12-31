@@ -9,7 +9,7 @@ import { Cabin, type DashReadings } from './Cabin'
 import { createCarCanvas, type CarCanvas } from './carView'
 import { Icon, type IconName } from '../../components/Icon'
 import { installOsmFurniture, loadRealOsmFurniture } from './OsmFurniture'
-import { installLandscape, keepRouteClear, putNamesOnGround, showPhoto } from './landscape'
+import { installLandscape, keepRouteClear, putNamesOnGround } from './landscape'
 import { installBusinessSigns, type Business, type BusinessSigns } from './businessSigns'
 import { installAdaptiveQuality } from './MapEnvironment'
 import { COVERED, OVERVIEW_MAX_ZOOM, pitchForZoom } from './followCamera'
@@ -94,16 +94,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     // La tarjeta de un negocio taparía media ruta.
     onBusiness?.(null)
     cameraRef.current?.showRoute()
-  }
-  const [satellite, setSatellite] = useState(false)
-  const satelliteRef = useRef(false)
-  const toggleSatellite = () => {
-    const map = mapRef.current
-    if (!map) return
-    const next = !satelliteRef.current
-    satelliteRef.current = next
-    setSatellite(next)
-    if (map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', next ? 'visible' : 'none')
   }
   // NIVEL B: edificios foto-realistas de Google (necesita clave en .env.local).
   const google3dKey = import.meta.env.VITE_GOOGLE3D_KEY as string | undefined
@@ -212,21 +202,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
             'hillshade-illumination-anchor': 'map',
           },
         }, firstRoad)
-        // Imágenes reales de satélite (Esri World Imagery, sin clave). Ocultas por defecto:
-        // se activan con el botón "Satélite". Se dibujan sobre los rellenos del estilo
-        // (tierra, agua, usos) pero por debajo de calles y edificios 3D.
-        map.addSource('satellite-imagery', {
-          type: 'raster',
-          tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}'],
-          tileSize: 256,
-          maxzoom: 19,
-          attribution: 'Imágenes: Esri, Maxar, Earthstar Geographics',
-        })
-        map.addLayer({
-          id: 'satellite-imagery', type: 'raster', source: 'satellite-imagery',
-          layout: { visibility: 'none' },
-          paint: { 'raster-opacity': 1 },
-        }, firstRoad)
       } catch (error) {
         console.warn('[Relieve real]', error)
       }
@@ -310,15 +285,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
     if (ready && mapRef.current) putNamesOnGround(mapRef.current, landscape)
   }, [ready, landscape])
 
-  useEffect(() => {
-    const map = mapRef.current
-    if (!ready || !map) return
-    // Desde el asiento la foto solo se vería como un suelo borroso, y sin fachadas no hay calle.
-    const photo = satellite && !inside
-    showPhoto(map, photo)
-    if (satellite && map.getLayer('satellite-imagery')) map.setLayoutProperty('satellite-imagery', 'visibility', photo ? 'visible' : 'none')
-  }, [ready, satellite, inside])
-
   const night = weather ? !weather.isDay : false
   useEffect(() => {
     const signs = signsRef.current
@@ -382,7 +348,6 @@ export function CockpitMap({ route, telemetry, liveTelemetry, municipality, insi
       {cabin && <Cabin layout={cabin} wheelRef={steeringRef} dash={dash} />}
       {fades > 0 && <div className="cockpit-map-fade" key={fades} />}
       <div className="cockpit-map-tools" role="group" aria-label="Vistas del mapa">
-        <MapTool label="Satélite" icon="layers" pressed={satellite} onClick={toggleSatellite} />
         <MapTool label="Paisaje" icon="mountain" pressed={landscape} onClick={toggleLandscape} />
         <MapTool label="Ver ruta" icon="wholeRoute" pressed={routeView} onClick={toggleRouteView} />
         {/* Sin clave de Google no puede funcionar: no se enseña un botón que no hace nada. */}

@@ -60,7 +60,6 @@ export class MountainLayer implements CustomLayerInterface {
   private noise: WebGLTexture | null = null
   private empty: WebGLVertexArrayObject | null = null
   private light: LandscapeLight | null = null
-  private photo = false
   private scene: Scene | null = null
   private worker: Worker | null = null
   /** Lo que queda por subir a la tarjeta, un paso por imagen. */
@@ -81,11 +80,6 @@ export class MountainLayer implements CustomLayerInterface {
   setLight(light: LandscapeLight): void {
     this.light = light
     this.map?.triggerRepaint()
-  }
-
-  /** Se está viendo la foto del satélite, más oscura que los colores del mapa. */
-  setPhoto(photo: boolean): void {
-    this.photo = photo
   }
 
   onAdd(map: MapLibreMap, gl: WebGL2RenderingContext): void {
@@ -250,7 +244,6 @@ export class MountainLayer implements CustomLayerInterface {
     gl.uniform4f(at.u_air, ...blend(light.haze, light.sky, (.42 - .22 * night) * Math.min(1, Math.max(0, light.visibilityM / CLEAR_ROAD_M - 1))), Math.min(fromM, Math.max(CLEAR_ROAD_M, light.visibilityM * .25)))
     gl.uniform4f(at.u_horizon, ...light.horizon, light.visibilityM)
     gl.uniform2f(at.u_night, night, light.litWindows * 2.4)
-    gl.uniform3fv(at.u_tint, this.photo ? [.5, .58, .54] : [1, 1, 1])
     // Las repeticiones de todos los dibujos caben un número entero de veces en este tramo.
     gl.uniform2f(at.u_noiseAt, centre.x * WORLD_M % 1_043_100, centre.y * WORLD_M % 1_043_100)
     gl.activeTexture(gl.TEXTURE2)

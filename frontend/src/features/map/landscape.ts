@@ -33,10 +33,6 @@ interface Landscape {
   /** La vegetación del campo y su suelo; nada si el estilo del mapa no es el de siempre. */
   field: FieldLayer | null
   ground: ReturnType<typeof installGround>
-  /** Lo que dibujaba la capa de siempre antes de apagarla. */
-  usual: FilterSpecification | null
-  /** Se está viendo la foto del satélite. */
-  photo: boolean
   /** Los nombres de las calles van pintados en el suelo, detrás de los edificios. */
   namesOnGround: boolean
   /** Se mira desde el asiento del conductor. */
@@ -84,13 +80,15 @@ function installField(map: MapLibreMap): Pick<Landscape, 'field' | 'ground'> {
   const field = ground && new FieldLayer('campo-plantas', {
     tileUrl: (x, y) => tileAddress(map, map.getLayer('landcover_wood')!.source, 14, x, y),
     reliefUrl: (x, y) => map.getTerrain() ? tileAddress(map, 'terrain-dem', 15, x, y) : null,
-    hidden: () => landscapes.get(map)?.photo === true || (map.getLayer(BOXES) !== undefined && map.getLayoutProperty(BOXES, 'visibility') === 'none'),
+    hidden: () => map.getLayer(BOXES) !== undefined && map.getLayoutProperty(BOXES, 'visibility') === 'none',
   })
   return { ground, field }
 }
 
-function installBuildings(map: MapLibreMap, usual: FilterSpecification | null): BuildingLayer | null {
+function installBuildings(map: MapLibreMap): BuildingLayer | null {
   if (!map.getLayer(BOXES)) return null
+  /** Lo que dibujaba la capa de siempre antes de apagarla. */
+  const usual = map.getFilter(BOXES) ?? null
   setPaint(map, BOXES, 'fill-extrusion-color', [
     'interpolate', ['linear'], ['coalesce', ['get', 'render_height'], 8],
     0, '#ddd8cf', 18, '#d0c7ba', 55, '#b8afa4', 140, '#9b958f',
@@ -100,7 +98,7 @@ function installBuildings(map: MapLibreMap, usual: FilterSpecification | null): 
   const layer = new BuildingLayer('building-facades', {
     tileUrl: (x, y) => tileAddress(map, source, 14, x, y),
     reliefUrl: (x, y) => map.getTerrain() ? tileAddress(map, 'terrain-dem', 14, x, y) : null,
-    hidden: () => landscapes.get(map)?.photo === true || map.getLayoutProperty(BOXES, 'visibility') === 'none',
+    hidden: () => map.getLayoutProperty(BOXES, 'visibility') === 'none',
   })
   layer.onGiveUp = (reason) => {
     console.warn('[Edificios]', reason, 'Se dibujan los sencillos.')
@@ -146,33 +144,17 @@ export function putNamesOnGround(map: MapLibreMap, onGround: boolean): void {
   landscape.namesOnGround = onGround
 }
 
-/**
- * Con la foto del satélite sobran las fachadas y los colores del suelo, que la tapaban casi entera:
- * vuelven los volúmenes transparentes de siempre y debajo se ven los tejados de verdad.
- */
-export function showPhoto(map: MapLibreMap, photo: boolean): void {
-  const landscape = landscapes.get(map)
-  if (!landscape || landscape.photo === photo) return
-  landscape.photo = photo
-  landscape.mountains.setPhoto(photo)
-  landscape.ground?.show(!photo)
-  for (const [layer] of GROUND) if (layer !== 'background' && layer !== 'water' && map.getLayer(layer)) map.setLayoutProperty(layer, 'visibility', photo ? 'none' : 'visible')
-  landscape.slopes.show(!photo)
-  if (landscape.buildings) map.setFilter(BOXES, photo ? landscape.usual : NOTHING)
-}
-
 /** La luz que hay ahora en el paisaje, para lo que se dibuja en otras capas. */
 export const lightOf = (map: MapLibreMap): LandscapeLight | null => landscapes.get(map)?.light ?? null
 
 export function installLandscape(map: MapLibreMap): void {
   for (const [layer, , opacity] of GROUND) if (opacity !== undefined) setPaint(map, layer, 'fill-opacity', opacity)
   const hour = localHour()
-  const usual = map.getLayer(BOXES) ? map.getFilter(BOXES) ?? null : null
   // Hasta que llegue el tiempo real, un día despejado o una noche según la hora.
   const light = landscapeLight({ isDay: hour >= 7.5 && hour < 20, code: 0, fog: false }, hour)
   const landscape: Landscape = {
     light, settled: light, fade: createLightFade((shown) => { landscape.light = shown; relight(map) }), rain: new RainLayer('rain'),
-    sky: new SkyLayer('sky-backdrop'), buildings: installBuildings(map, usual), ...installField(map), usual, photo: false, namesOnGround: false, inside: false,
+    sky: new SkyLayer('sky-backdrop'), buildings: installBuildings(map), ...installField(map), namesOnGround: false, inside: false,
     mountains: new MountainLayer('mountains', () => reliefSources(map)), slopes: new SlopePainter(map, () => reliefSources(map)),
   }
   landscapes.set(map, landscape)

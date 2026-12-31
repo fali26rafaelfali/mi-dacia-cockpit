@@ -1,7 +1,7 @@
 import type { CustomLayerInterface, Map as MapLibreMap } from 'maplibre-gl'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { BuildingLayer } from './buildingLayer'
-import { installLandscape, putNamesOnGround, setLandscapeWeather, showFromInside, showPhoto } from './landscape'
+import { installLandscape, putNamesOnGround, setLandscapeWeather, showFromInside } from './landscape'
 
 const STYLE = ['background', 'water', 'landuse_residential', 'demo-route-line', 'building-3d', 'boundary_3', 'highway-name-minor', 'highway-name-major', 'highway-shield-non-us', 'place-city']
 const USUAL = ['!', ['has', 'hide_3d']]
@@ -13,7 +13,6 @@ function fakeMap() {
   const order = [...STYLE]
   const own = new Map<string, CustomLayerInterface>()
   const paint = new Map<string, unknown>()
-  const visibility = new Map<string, unknown>()
   let filter: unknown = USUAL
   const place = (id: string, before?: string) => order.splice(before ? order.indexOf(before) : order.length, 0, id)
   const map = {
@@ -25,11 +24,10 @@ function fakeMap() {
     getFilter: () => filter,
     setFilter: (_: string, value: unknown) => { filter = value },
     setPaintProperty: (layer: string, property: string, value: unknown) => paint.set(`${layer} ${property}`, value),
-    setLayoutProperty: (layer: string, _: string, value: unknown) => visibility.set(layer, value), getLayoutProperty: (layer: string) => visibility.get(layer),
     getStyle: () => ({ layers: [] }),
     setLight: vi.fn(), setSky: vi.fn(), on: vi.fn(), once: vi.fn(),
   }
-  return { map: map as unknown as MapLibreMap, order, own, paint, visibility, filter: () => filter }
+  return { map: map as unknown as MapLibreMap, order, own, paint, filter: () => filter }
 }
 
 test('los edificios nuevos van justo encima de los de siempre, que siguen ahí sin dibujar nada', () => {
@@ -56,19 +54,6 @@ test('si no se pueden dibujar vuelven los de siempre', () => {
   warn.mockRestore()
 })
 
-test('con la foto del satélite vuelven los edificios transparentes y no la tapa ningún color del suelo', () => {
-  const { map, visibility, filter } = fakeMap()
-  installLandscape(map)
-  const hidden = filter()
-  showPhoto(map, true)
-  expect(filter()).toEqual(USUAL)
-  expect(visibility.get('landuse_residential')).toBe('none')
-  expect(visibility.has('water')).toBe(false)
-  showPhoto(map, false)
-  expect(filter()).toEqual(hidden)
-  expect(visibility.get('landuse_residential')).toBe('visible')
-})
-
 test('en Paisaje los nombres de calle quedan detrás de las casas y al salir vuelven a su sitio', () => {
   const { map, order } = fakeMap()
   installLandscape(map)
@@ -80,16 +65,12 @@ test('en Paisaje los nombres de calle quedan detrás de las casas y al salir vue
   expect(order).toEqual(usual)
 })
 
-test('las montañas van detrás de todo menos del cielo, y con la foto no se pintan las laderas', () => {
-  const { map, order, visibility } = fakeMap()
+test('las montañas van detrás de todo menos del cielo', () => {
+  const { map, order } = fakeMap()
   order.splice(1, 0, 'terrain-slopes')
   installLandscape(map)
   expect(order.slice(0, 3)).toEqual(['sky-backdrop', 'mountains', 'background'])
   expect(order).toContain('terrain-slopes')
-  showPhoto(map, true)
-  expect(visibility.get('terrain-slopes')).toBe('none')
-  showPhoto(map, false)
-  expect(visibility.get('terrain-slopes')).toBe('visible')
 })
 
 test('de noche se oscurece el suelo y se aclara la ruta', () => {

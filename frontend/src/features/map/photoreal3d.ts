@@ -37,9 +37,8 @@ export function createPhotoreal3D(map: MapLibreMap, apiKey: string): Photoreal3D
 
   const syncBaseLayers = () => {
     // El 3D de Google ya trae suelo texturizado + edificios reales, así que ocultamos
-    // nuestras cajas 3D y el satélite plano para no duplicar ni pelear por el z-buffer.
+    // nuestras cajas 3D para no duplicar ni pelear por el z-buffer.
     if (map.getLayer('building-3d')) map.setLayoutProperty('building-3d', 'visibility', enabled ? 'none' : 'visible')
-    if (map.getLayer('satellite-imagery') && enabled) map.setLayoutProperty('satellite-imagery', 'visibility', 'none')
   }
 
   return {

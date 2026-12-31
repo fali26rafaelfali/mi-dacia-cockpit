@@ -104,7 +104,7 @@ export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipalit
   const insideRef = useRef(false)
   const steer = useCallback((degrees: number) => { if (steeringRef.current) steeringRef.current.style.transform = `rotate(${degrees.toFixed(2)}deg)` }, [])
   /** El de donde va el coche, y si va a llover más adelante. */
-  const [{ weather, failed: weatherFailed, notice, ahead }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null, ahead: null })
+  const [{ weather, notice, ahead }, setWeather] = useState<ShownWeather>({ weather: null, failed: false, notice: null, ahead: null })
   useEffect(() => { onRainAhead?.(ahead) }, [ahead, onRainAhead])
   const [altitude, setAltitude] = useState<number | null>(null)
   useEffect(() => { onAltitude?.(altitude) }, [altitude, onAltitude])
@@ -392,9 +392,12 @@ export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipalit
         {away && <button type="button" className="cockpit-map-recenter" onClick={backToCar}><Icon name="locate" size={22} />Centrar</button>}
       </div>
       <div className="cockpit-map-place">
-        <span className="cockpit-map-place__street"><Icon name="pin" size={18} /><span><strong>{telemetry.roadName || 'Vía sin nombre'}</strong><small>{municipality === null ? 'Localidad no disponible' : municipality || 'Buscando localidad…'}</small></span></span>
-        <span><Icon name="cloud" size={16} />{weatherFailed ? 'Tiempo no disponible' : weather ? [weather.label, `${Math.round(weather.temperatureC)} °C`, notice].filter(Boolean).join(' · ') : 'Tiempo real…'}</span>
-        {altitude !== null && <span><Icon name="mountain" size={16} />{altitude} m</span>}
+        {/* Una sola tarjeta, y lo que no se sabe no se cuenta. La lluvia que viene, antes que el tiempo de aquí: al final se corta. */}
+        <Icon name="pin" size={18} />
+        <span>
+          <strong>{telemetry.roadName || 'Vía sin nombre'}</strong>
+          {(municipality || notice || weather) && <small>{municipality}{notice && <b>{municipality && ' · '}{notice}</b>}{(municipality || notice) && weather && ' · '}{weather && `${weather.label}, ${Math.round(weather.temperatureC)} °C`}</small>}
+        </span>
       </div>
     </div>
   )

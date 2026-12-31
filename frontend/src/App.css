@@ -181,7 +181,7 @@
 .cockpit-map-tools button:last-child{border-bottom:0}
 .cockpit-map-tools button:hover:not(:disabled){background:var(--surface-3)}
 .cockpit-map-tools button[aria-pressed=true]{background:var(--accent);color:var(--on-accent)}
-.cockpit-map-tools--zoom{top:178px}
+.cockpit-map-tools--zoom{top:126px}
 .cockpit-map-tools--zoom button{height:48px}
 /* Los gestos los lleva la app: el navegador no debe desplazar ni ampliar la página al tocar el mapa. */
 .cockpit-map .maplibregl-canvas-container,.cockpit-map .maplibregl-canvas-container .maplibregl-canvas{touch-action:none}
@@ -483,7 +483,7 @@
   .cockpit-turn__arrow{width:52px;height:52px}
   .cockpit-turn h2{font-size:17px}
   .cockpit-map-tools button{height:48px}
-  .cockpit-map-tools--zoom{top:166px}
+  .cockpit-map-tools--zoom{top:118px}
   .cockpit-map-tools--zoom button{height:46px}
   .cockpit-side-menu nav{gap:4px 14px;padding-top:8px;padding-bottom:8px}
   .cockpit-side-menu__section h2{padding:2px 12px 4px}

@@ -49,6 +49,7 @@ beforeEach(() => {
   vi.useFakeTimers()
   vi.stubGlobal('Image', class {
     src = ''
+    get naturalWidth() { return this.src.includes('near') ? 3840 : 2880 }
     decode() {
       asked.push(this.src.split('/').pop()!)
       return online ? Promise.resolve() : Promise.reject(new Error('sin cobertura'))

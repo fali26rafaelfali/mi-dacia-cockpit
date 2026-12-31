@@ -36,7 +36,7 @@ const DACIA_PLACES: CabinPlaces = {
   hood: { left: 500, top: 421.875, width: 875, height: 78.125 },
 }
 /** Dónde van los relojes, la pantalla, el volante y el capó en cada interior: también lo da Blender al hacer la imagen. */
-export const CABIN_PLACES: Record<CarId, CabinPlaces> = { dacia: DACIA_PLACES, kia: DACIA_PLACES }
+export const CABIN_PLACES: Record<CarId, CabinPlaces> = { dacia: DACIA_PLACES, kia: DACIA_PLACES, leon: DACIA_PLACES }
 /** Tamaño al que se dibuja el interior antes de ajustarlo a la pantalla. */
 export const CABIN_PX = { width: 1600, height: 900 }
 /** En pantallas estrechas se ve un trozo: entre el volante y la pantalla central. */

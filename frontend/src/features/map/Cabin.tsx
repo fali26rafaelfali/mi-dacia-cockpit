@@ -29,7 +29,7 @@ const placesIn = (car: CarId) => {
     hood,
   }
 }
-const PLACES: Record<CarId, ReturnType<typeof placesIn>> = { dacia: placesIn('dacia'), kia: placesIn('kia') }
+const PLACES: Record<CarId, ReturnType<typeof placesIn>> = { dacia: placesIn('dacia'), kia: placesIn('kia'), leon: placesIn('leon') }
 const WIPER = { width: 600, height: 14 }
 const MAX_RPM = 7_000
 const RED_RPM = 5_500

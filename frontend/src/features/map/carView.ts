@@ -13,11 +13,13 @@ export const CAR_BODY_PX = carPx(1.85)
 const VIEW_SETS = [{ pitchDeg: CAR_PITCH_DEG, suffix: '' }, { pitchDeg: LANDSCAPE_PITCH_DEG, suffix: '-paisaje' }]
 const LANDSCAPE_FROM_DEG = (CAR_PITCH_DEG + LANDSCAPE_PITCH_DEG) / 2
 
-interface Sheet { unit: number; name: string }
+interface Sheet { unit: number; name: string; columns: number }
+interface Loaded { texture: WebGLTexture; tilePx: number }
 /** Todas las vistas, cada 5°. */
-const ALL = { unit: 0, name: '3d', columns: 9, rows: 8, tilePx: 320 }
-/** Las de ir recto o girando hasta 25° a cada lado, al doble de resolución, para cuando se acerca el mapa. */
-const NEAR = { unit: 1, name: 'near', columns: 4, rows: 3, tilePx: 640 }
+const ALL = { unit: 0, name: '3d', columns: 9, rows: 8 }
+const ALL_TILE_PX = 320
+/** Las de ir recto o girando hasta 25° a cada lado, a más del doble de resolución, para cuando se acerca el mapa. */
+const NEAR = { unit: 1, name: 'near', columns: 4, rows: 3 }
 const NEAR_REACH = 5
 /** A qué altura está cada punto de cada vista: el blanco son 1,8 m. */
 const HEIGHTS = { unit: 2, name: 'height', columns: 9, rows: 8 }
@@ -80,7 +82,7 @@ const tileAt = (index: number, { columns }: { columns: number }) => [index % col
  * Con el recuadro más grande que esto en píxeles reales entran las vistas nítidas. Antes de llegar al tamaño de
  * las normales: a su resolución justa, mezclar dos vistas ya las ablanda y en las curvas se notaba.
  */
-export const needsSharpCar = (sidePx: number) => sidePx > ALL.tilePx * .7
+export const needsSharpCar = (sidePx: number) => sidePx > ALL_TILE_PX * .7
 
 /** Lo que necesita el dibujo de cada vista: cuánto girarla y qué casilla usar de cada imagen. */
 export function viewUniforms(views: readonly CarView[], sharp: boolean) {
@@ -128,7 +130,7 @@ export function createCarCanvas(canvas: HTMLCanvasElement, first: CarId): CarCan
   let car = first
   const gl = canvas.getContext('webgl2', { depth: false, stencil: false, antialias: false })
   /** De cada juego de vistas, las imágenes ya cargadas y las pedidas. */
-  const sets = VIEW_SETS.map(() => ({ textures: new Map<number, WebGLTexture>(), asked: new Set<number>() }))
+  const sets = VIEW_SETS.map(() => ({ textures: new Map<number, Loaded>(), asked: new Set<number>() }))
   let using = 0
   let wanted = 0
   let place: ((name: string) => WebGLUniformLocation | null) | null = null
@@ -139,7 +141,7 @@ export function createCarCanvas(canvas: HTMLCanvasElement, first: CarId): CarCan
   const complete = (set: number) => sets[set].textures.has(ALL.unit) && sets[set].textures.has(HEIGHTS.unit)
   /** Dos juegos a la vez son mucha memoria para la tablet: solo se guarda el que se usa. */
   const drop = (set: number) => {
-    for (const texture of sets[set].textures.values()) gl?.deleteTexture(texture)
+    for (const { texture } of sets[set].textures.values()) gl?.deleteTexture(texture)
     sets[set].textures.clear()
     sets[set].asked.clear()
   }
@@ -167,7 +169,7 @@ export function createCarCanvas(canvas: HTMLCanvasElement, first: CarId): CarCan
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, isHeight ? gl.LINEAR : gl.LINEAR_MIPMAP_LINEAR)
     if (!isHeight) gl.generateMipmap(gl.TEXTURE_2D)
-    sets[set].textures.set(sheet.unit, texture)
+    sets[set].textures.set(sheet.unit, { texture, tilePx: image.naturalWidth / sheet.columns })
     lastDrawn = ''
     api.onChange?.()
   }
@@ -246,14 +248,14 @@ export function createCarCanvas(canvas: HTMLCanvasElement, first: CarId): CarCan
       // Cada punto del lienzo es uno de la pantalla: si no, el navegador lo reescala y lo emborrona.
       canvas.style.transform = `scale(${canvas.width / side})`
       const { textures } = sets[using]
-      for (const [unit, texture] of textures) {
+      for (const [unit, { texture }] of textures) {
         gl.activeTexture(gl.TEXTURE0 + unit)
         gl.bindTexture(gl.TEXTURE_2D, texture)
       }
       const { views, mixing, pitchDeg, leanDeg } = carOnScreen(relativeDeg, mapPitchDeg, VIEW_SETS[using].pitchDeg)
       const { turns, heightTiles, tiles } = viewUniforms(views, sharp && textures.has(NEAR.unit))
       // Medio nivel más nítido de lo normal: el coche se ve pequeño y tiene mucho detalle.
-      const detail = ({ tilePx }: { tilePx: number }) => Math.min(3, Math.max(0, Math.log2(tilePx / side) - .5))
+      const detail = ({ unit }: Sheet) => Math.min(3, Math.max(0, Math.log2((textures.get(unit)?.tilePx || side) / side) - .5))
       gl.viewport(0, canvas.height - side, side, side)
       gl.uniform1f(place('side'), side)
       gl.uniform1f(place('bottom'), canvas.height - side)

@@ -25,7 +25,7 @@ const WAKE_KEY = 'cockpit_wake'
 const MERGED_KEYS: string[] = [
   STORAGE_KEYS.tripHistory, STORAGE_KEYS.activeTrip, STORAGE_KEYS.activeDestination, STORAGE_KEYS.lastBackup, STORAGE_KEYS.parking, STORAGE_KEYS.refuels, STORAGE_KEYS.oldRefuels, STORAGE_KEYS.maintenance, STORAGE_KEYS.places, THEME_KEY, WAKE_KEY,
 ]
-const SHOWN_SETTINGS = ['voiceEnabled', 'fuelType', 'speedWarningKph'] as const
+const SHOWN_SETTINGS = ['car', 'voiceEnabled', 'fuelType', 'speedWarningKph'] as const
 
 /** Lo que hay en localStorage, clave a clave. Es el mismo formato que usaba la versión antigua de la app. */
 export type Backup = Record<string, string>
@@ -44,7 +44,7 @@ export interface RestorePlan {
   maintenance: Maintenance | null
   /** Casa y Trabajo solo si se guardaron más tarde que los de la tablet; de los demás destinos, los que faltan. */
   places: { home: SavedPlace | null; work: SavedPlace | null; recent: SavedPlace[]; replaced: SavedPlace[] }
-  /** Solo si cambia la voz, el combustible o el aviso de velocidad. */
+  /** Solo si cambia el coche, la voz, el combustible o el aviso de velocidad. */
   settings: CockpitSettings | null
   /** Datos que la app actual no usa, como los de la versión antigua. */
   otherKeys: string[]
@@ -128,7 +128,8 @@ export function planRestore(backup: Backup): RestorePlan {
   const settingsNow = cockpitStorage.loadSettings()
   // Los ajustes de la versión antigua tienen otros nombres: no dicen nada de los de ahora.
   const knownSettings = typeof savedSettings === 'object' && savedSettings !== null && SHOWN_SETTINGS.some((name) => name in savedSettings)
-  const nextSettings = parseSettings(savedSettings)
+  // Una copia de antes de poder elegir coche no dice cuál era: se queda el de ahora.
+  const nextSettings = parseSettings({ car: settingsNow.car, ...(savedSettings as object | null) })
   const settings = knownSettings && SHOWN_SETTINGS.some((name) => nextSettings[name] !== settingsNow[name]) ? nextSettings : null
   const otherKeys = Object.keys(backup).filter((key) => !MERGED_KEYS.includes(key) && !(key === STORAGE_KEYS.settings && knownSettings) && localStorage.getItem(key) === null)
 

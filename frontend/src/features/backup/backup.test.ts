@@ -81,6 +81,18 @@ test('recupera repostajes, mantenimiento y ajustes sin perder los de la tablet',
   expect(planRestore(backup).maintenance).toMatchObject({ updatedAt: 5_000 })
 })
 
+test('la copia dice qué coche era, y una de antes de poder elegirlo deja el de ahora', () => {
+  store('cockpit_settings', settings({ car: 'kia' }))
+  const backup = createBackup()
+  localStorage.clear()
+  expect(planRestore(backup).settings).toMatchObject({ car: 'kia' })
+  applyRestore(planRestore(backup).writes)
+  expect(stored('cockpit_settings').car).toBe('kia')
+  expect(planRestore({ cockpit_settings: JSON.stringify(settings({})) }).writes).toEqual([])
+  expect(planRestore({ cockpit_settings: JSON.stringify(settings({ fuelType: 'diesel' })) }).settings).toMatchObject({ car: 'kia', fuelType: 'diesel' })
+  expect(planRestore({ cockpit_settings: JSON.stringify(settings({ car: 'tractor' })) }).settings).toMatchObject({ car: 'dacia' })
+})
+
 test('descarta datos dañados y convierte los repostajes de la versión antigua', () => {
   const plan = planRestore({
     cockpit_refuels: JSON.stringify([{ id: 'x', liters: 'muchos' }, null, refuel('bueno')]),

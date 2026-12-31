@@ -9,9 +9,11 @@ export const STORAGE_KEYS = {
   maintenance: 'cockpit_maintenance',
   parking: 'cockpit_parking',
   activeTrip: 'cockpit_active_trip',
+  activeDestination: 'cockpit_active_destination',
   tripHistory: 'cockpit_trip_history',
   places: 'cockpit_places',
   mode: 'cockpit_mode',
+  lastBackup: 'cockpit_last_backup',
 } as const
 
 type StorageKey = (typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS]
@@ -166,12 +168,27 @@ export const cockpitStorage = {
   saveActiveTrip(value: ActiveTrip | null): boolean {
     return writeJson(STORAGE_KEYS.activeTrip, value)
   },
+  /** A dónde se iba la última vez que se condujo, si no se llegó. `at`: la última vez que se seguía yendo. */
+  loadActiveDestination(): SavedPlace | null {
+    return parsePlace(readJson<unknown>(STORAGE_KEYS.activeDestination, null))
+  },
+  saveActiveDestination(value: SavedPlace | null): boolean {
+    return writeJson(STORAGE_KEYS.activeDestination, value)
+  },
   /** Del más reciente al más antiguo. */
   loadTripHistory(): ArchivedTrip[] {
     return asArray<ArchivedTrip | null>(readJson<unknown>(STORAGE_KEYS.tripHistory, [])).filter(isArchivedTrip)
   },
   saveTripHistory(value: ArchivedTrip[]): boolean {
     return writeJson(STORAGE_KEYS.tripHistory, value)
+  },
+  /** Cuándo se guardó la última copia de seguridad; 0 si no se ha hecho ninguna. */
+  loadLastBackup(): number {
+    const at = readJson<unknown>(STORAGE_KEYS.lastBackup, 0)
+    return typeof at === 'number' && Number.isFinite(at) ? at : 0
+  },
+  saveLastBackup(at: number): boolean {
+    return writeJson(STORAGE_KEYS.lastBackup, at)
   },
   loadMode(): 'idle' | 'demo' | 'real' {
     if (!available()) return 'idle'

@@ -11,7 +11,7 @@ function open(mapped: object[] | null, pages: object[]) {
     return new Response(JSON.stringify(url.startsWith('https://es.wikipedia.org') ? { query: { pages } } : []))
   })
   const onPlacesChange = vi.fn(() => true)
-  render(<RoutePlanner places={{ home: null, work: null, recent: [] }} onPlacesChange={onPlacesChange} lastKnown={null} near={[-5.35, 36.17]} onGoFromHere={vi.fn()} onRoute={vi.fn()} onClose={vi.fn()} />)
+  render(<RoutePlanner places={{ home: null, work: null, recent: [] }} onPlacesChange={onPlacesChange} lastKnown={null} near={[-5.35, 36.17]} onGoFromHere={vi.fn()} onRoute={vi.fn()} onStop={vi.fn()} onRemoveStop={vi.fn()} onClose={vi.fn()} />)
   fireEvent.click(screen.getByRole('button', { name: /^Casa/ }))
   return onPlacesChange
 }

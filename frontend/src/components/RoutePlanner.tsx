@@ -5,7 +5,7 @@ import type { Destination, Places } from '../core/types'
 import { distanceBetween } from '../features/map/route'
 import type { Coordinate } from '../features/map/types'
 import { assertFar, findPosition, FRESH_MS, Notice, routeProblem } from '../features/places/goThere'
-import { FIXED_NAMES, isSamePlace, setFixedPlace, type FixedPlace } from '../features/places/places'
+import { FIXED_NAMES, isSamePlace, MAX_TOWNS, setFixedPlace, TOWNS, type FixedPlace } from '../features/places/places'
 import { isOnlySimilar, searchBackup } from '../features/places/backup'
 import { CAPITALS, capitalOf } from '../features/places/capitals'
 import { missingNumber, searchPlaces } from '../features/places/search'
@@ -15,15 +15,6 @@ import { useDictation } from '../hooks/useDictation'
 import { DialogFrame } from './DialogFrame'
 import { Icon, type IconName } from './Icon'
 
-const TOWNS: Destination[] = [
-  { label: 'La Línea', coordinate: [-5.3495, 36.1688] },
-  { label: 'San Roque', coordinate: [-5.3843, 36.2105] },
-  { label: 'Estepona', coordinate: [-5.1459, 36.4276] },
-  { label: 'Algeciras', coordinate: [-5.453, 36.1408] },
-  { label: 'Los Barrios', coordinate: [-5.4926, 36.1848] },
-  { label: 'Sotogrande', coordinate: [-5.2724, 36.2851] },
-  { label: 'Tarifa', coordinate: [-5.6044, 36.013] },
-]
 /** Lo que más se busca por lo que es: con un toque, sin escribir. */
 const NEARBY = ['Gasolinera', 'Farmacia', 'Supermercado', 'Aparcamiento', 'Cajero', 'Taller']
 const FIXED: FixedPlace[] = ['home', 'work']
@@ -93,10 +84,23 @@ function Legs({ from, to, choosing, disabled, onChoose }: { from: string; to?: s
   )
 }
 
-function Towns({ disabled, onPick }: { disabled: boolean; onPick: (town: Destination) => void }) {
+/** Las paradas puestas, entre la salida y el destino. Se quitan tocándolas. */
+function Stops({ stops, busy, disabled, onAdd, onRemove }: { stops: Destination[]; busy?: string; disabled: boolean; onAdd: () => void; onRemove: (index: number) => void }) {
   return (
+    <div className="cockpit-stops" role="group" aria-label="Paradas">
+      {stops.length > 0 && <small>Pasas por</small>}
+      {stops.map((place, index) => <button key={placeKey(place)} type="button" className="cockpit-chip-button is-stop" aria-label={`Quitar la parada ${place.label}`} disabled={disabled} onClick={() => onRemove(index)}>
+        <Icon name="pin" size={16} /><span>{busy === placeKey(place) ? 'Quitando…' : place.label}</span><Icon name="close" size={16} />
+      </button>)}
+      <button type="button" className="cockpit-chip-button" disabled={disabled} onClick={onAdd}><Icon name="plus" size={16} />Añadir parada</button>
+    </div>
+  )
+}
+
+function Towns({ towns, disabled, onPick }: { towns: Destination[]; disabled: boolean; onPick: (town: Destination) => void }) {
+  return towns.length > 0 && (
     <div className="cockpit-places__towns" role="group" aria-label="Pueblos">
-      {TOWNS.map((town) => <button key={town.label} type="button" className="cockpit-chip-button" disabled={disabled} onClick={() => onPick(town)}>{town.label}</button>)}
+      {towns.map((town) => <button key={placeKey(town)} type="button" className="cockpit-chip-button" disabled={disabled} onClick={() => onPick(town)}><span>{town.label}</span></button>)}
     </div>
   )
 }
@@ -230,12 +234,16 @@ function PlaceSearch({ label, known, near, measureFrom, disabled, busyOn, onPick
   </>
 }
 
-type View = 'go' | 'stop' | 'edit' | 'origin' | FixedPlace
+type View = 'go' | 'stop' | 'edit' | 'town' | 'origin' | FixedPlace
 
-const TITLES: Record<View, string> = { go: '¿A dónde vamos?', stop: 'Añadir una parada', edit: 'Editar destinos', origin: '¿De dónde sales?', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
+const TITLES: Record<View, string> = { go: '¿A dónde vamos?', stop: 'Añadir una parada', edit: 'Editar destinos y pueblos', town: 'Añadir un pueblo', origin: '¿De dónde sales?', home: 'Dirección de Casa', work: 'Dirección de Trabajo' }
 
-export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastKnown, near, onGoFromHere, onRoute, onStop, onListening, onClose }: {
+export function RoutePlanner({ initialView = 'go', trip = null, stops = [], places, onPlacesChange, lastKnown, near, onGoFromHere, onRoute, onStop, onRemoveStop, onListening, onClose }: {
   initialView?: 'go' | 'stop'
+  /** El viaje que hay puesto. `from` es null si sale de donde está el coche. */
+  trip?: { from: Destination | null; to: Destination } | null
+  /** Las paradas puestas. Entran en la ruta que se elija aquí. */
+  stops?: Destination[]
   places: Places
   /** Devuelve false si la tablet no deja guardarlo. */
   onPlacesChange: (places: Places) => boolean
@@ -244,16 +252,17 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
   near: Coordinate
   onGoFromHere: (here: Coordinate, to: Destination) => Promise<void>
   onRoute: (from: Destination, to: Destination) => Promise<void>
-  /** Pasar por un sitio sin perder el destino. Solo si hay un viaje al que añadir la parada. */
-  onStop?: (place: Destination) => Promise<void>
+  /** Con un viaje puesto recalcula la ruta y cierra la ventana; si no, la parada queda apuntada para cuando se elija destino. */
+  onStop: (place: Destination) => Promise<void>
+  onRemoveStop: (index: number) => Promise<void>
   onListening?: (listening: boolean) => void
   onClose: () => void
 }) {
   const [view, setView] = useState<View>(initialView)
   /** Sin elegir otra, se sale de donde está el coche. */
-  const [origin, setOrigin] = useState<Destination | null>(null)
-  /** El destino que se ha tocado, mientras se calcula la ruta o si no ha salido. */
-  const [target, setTarget] = useState<Destination | null>(null)
+  const [origin, setOrigin] = useState<Destination | null>(trip?.from ?? null)
+  /** El del viaje puesto o el que se ha tocado. Al cambiar la salida hay que volver a elegirlo. */
+  const [target, setTarget] = useState<Destination | null>(trip?.to ?? null)
   const [busy, setBusy] = useState<{ key: string; text: string; canClose: boolean } | null>(null)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
@@ -298,11 +307,32 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
     setError('')
     setBusy({ key: placeKey(place), text: 'Añadiendo la parada…', canClose: false })
     try {
-      await onStop!(place)
+      await onStop(place)
+      if (trip || initialView === 'stop') return
+      show('go')
+      setNotice(`Parada añadida: ${place.label}. Ahora elige el destino.`)
     } catch (reason) {
       setError(routeProblem(reason, place))
-      setBusy(null)
     }
+    setBusy(null)
+  }
+  const removeStop = async (index: number) => {
+    setError('')
+    setNotice('')
+    setBusy({ key: placeKey(stops[index]), text: 'Quitando…', canClose: false })
+    try {
+      await onRemoveStop(index)
+    } catch (reason) {
+      setError(routeProblem(reason, stops[index]))
+    }
+    setBusy(null)
+  }
+  const towns = places.towns ?? TOWNS
+  const addTown = ({ label, address, coordinate }: Destination) => {
+    if (towns.length >= MAX_TOWNS) { setError(`Ya hay ${MAX_TOWNS} pueblos: quita alguno antes de poner otro.`); return }
+    if (towns.some((town) => isSamePlace(town, { coordinate }))) { setError(`${label} ya tiene su botón.`); return }
+    show('edit')
+    change({ ...places, towns: [...towns, { label, ...(address && { address }), coordinate }] }, `Pueblo añadido: ${label}.`)
   }
   const saveFixed = (kind: FixedPlace, place: Destination) => {
     show('go')
@@ -326,18 +356,18 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
   const busyOn = (place: Destination) => busy?.key === placeKey(place) ? busy.text : undefined
   const measured: Coordinate | null = lastKnown && [lastKnown.longitude, lastKnown.latitude]
   const search = { near: origin?.coordinate ?? measured ?? near, measureFrom: origin?.coordinate ?? measured, disabled, busyOn, onListening }
-  const known: Destination[] = [...FIXED.flatMap((kind) => places[kind] ? [{ ...places[kind], label: FIXED_NAMES[kind], address: places[kind].label }] : []), ...places.recent, ...TOWNS, ...CAPITALS]
-  const back = <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => show('go')}>Volver</button>
+  const known: Destination[] = [...FIXED.flatMap((kind) => places[kind] ? [{ ...places[kind], label: FIXED_NAMES[kind], address: places[kind].label }] : []), ...places.recent, ...towns, ...TOWNS, ...CAPITALS]
+  const back = <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => show(view === 'town' ? 'edit' : 'go')}>Volver</button>
   const messages = <>
     {error && <p ref={errorRef} className="cockpit-dialog__error" role="alert">{error}</p>}
     {!error && notice && <p className="cockpit-dialog__ok" role="status">{notice}</p>}
   </>
   const leaveFrom = (place: Destination | null) => { setOrigin(place); setTarget(null); show('go') }
-  const hasPlaces = Boolean(places.home || places.work || places.recent.length)
 
   return (
     <DialogFrame title={TITLES[view]} icon="route" className="cockpit-dialog--wide" closeLabel="Cerrar" onClose={() => { if (!busy || busy.canClose) onClose() }}>
       {(view === 'go' || view === 'origin') && <Legs from={origin?.label ?? 'Donde estoy ahora'} to={target?.label} choosing={view} disabled={disabled} onChoose={show} />}
+      {view === 'go' && <Stops stops={stops} busy={busy?.key} disabled={disabled} onAdd={() => show('stop')} onRemove={(index) => { void removeStop(index) }} />}
       {messages}
       {view === 'go' && <PlaceSearch key="go" label="Buscar destino" known={known} {...search} onPick={(place) => { void go(place) }}>
         <div className="cockpit-places">{FIXED.map((kind) => {
@@ -351,15 +381,12 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
           <h3 className="cockpit-dialog__section">Últimos destinos</h3>
           <div className="cockpit-places">{places.recent.map((place) => <PlaceButton key={placeKey(place)} icon="history" title={place.label} detail={place.address} busy={busyOn(place)} disabled={disabled} onClick={() => { void go(place) }} />)}</div>
         </>}
-        <Towns disabled={disabled} onPick={(town) => { void go(town) }} />
-        {(hasPlaces || onStop) && <div className="cockpit-form-actions">
-          {hasPlaces && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('edit')}><Icon name="list" size={20} />Editar destinos</button>}
-          {onStop && <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('stop')}><Icon name="plus" size={20} />Añadir parada</button>}
-        </div>}
+        <Towns towns={towns} disabled={disabled} onPick={(town) => { void go(town) }} />
+        <button type="button" className="cockpit-button cockpit-button--secondary" disabled={disabled} onClick={() => show('edit')}><Icon name="list" size={20} />Editar destinos y pueblos</button>
       </PlaceSearch>}
       {view === 'stop' && <PlaceSearch key="stop" label="Buscar dónde parar" known={known} {...search} onPick={(place) => { void addStop(place) }}>
-        <p className="cockpit-dialog__note">La ruta pasará por ahí y seguirá después hasta tu destino.</p>
-        <Towns disabled={disabled} onPick={(town) => { void addStop(town) }} />
+        <p className="cockpit-dialog__note">Es un sitio por el que pasas antes de llegar: para echar gasolina, recoger a alguien… Se guarda con este viaje y se quita sola al pasar por ella.</p>
+        <Towns towns={towns} disabled={disabled} onPick={(town) => { void addStop(town) }} />
         {initialView === 'go' && back}
       </PlaceSearch>}
       {view === 'origin' && <PlaceSearch key="origin" label="Buscar salida" known={known} {...search} services={false} onPick={leaveFrom}>
@@ -367,7 +394,7 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
           <PlaceButton icon="locate" title="Donde estoy ahora" detail="Para conducir: la app te va guiando" disabled={disabled} onClick={() => leaveFrom(null)} />
           {known.filter((place) => 'at' in place).map((place) => <PlaceButton key={placeKey(place)} icon={place.label === FIXED_NAMES.home ? 'home' : place.label === FIXED_NAMES.work ? 'briefcase' : 'history'} title={place.label} detail={place.address} disabled={disabled} onClick={() => leaveFrom(place)} />)}
         </div>
-        <Towns disabled={disabled} onPick={leaveFrom} />
+        <Towns towns={towns} disabled={disabled} onPick={leaveFrom} />
         <p className="cockpit-dialog__note">Si sales de otro sitio, verás la ruta, los kilómetros y el tiempo antes de ir. Para que te guíe, la salida tiene que ser donde estás.</p>
       </PlaceSearch>}
       {(view === 'home' || view === 'work') && <PlaceSearch key={view} label="Buscar dirección" {...search} onPick={(place) => saveFixed(view, place)}>
@@ -375,7 +402,20 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
         <p className="cockpit-dialog__note">Se guarda solo en esta tablet y en las copias de seguridad que hagas.</p>
         {back}
       </PlaceSearch>}
+      {view === 'town' && <PlaceSearch key="town" label="Buscar pueblo o sitio" known={known} {...search} services={false} onPick={addTown}>
+        <p className="cockpit-dialog__note">Tendrá su botón en la ventana de la ruta, para ir con un toque.</p>
+        {back}
+      </PlaceSearch>}
       {view === 'edit' && <>
+        <h3 className="cockpit-dialog__section">Pueblos con botón propio: toca uno para quitarlo</h3>
+        <div className="cockpit-places__towns" role="group" aria-label="Quitar pueblos">
+          {towns.map((town) => <button key={placeKey(town)} type="button" className="cockpit-chip-button" aria-label={`Quitar el pueblo ${town.label}`} onClick={() => change({ ...places, towns: towns.filter((other) => other !== town) }, `Pueblo quitado: ${town.label}.`)}><span>{town.label}</span><Icon name="close" size={16} /></button>)}
+        </div>
+        <div className="cockpit-form-actions">
+          <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => show('town')}><Icon name="plus" size={20} />Añadir un pueblo</button>
+          {places.towns && <button type="button" className="cockpit-button cockpit-button--secondary" onClick={() => change({ ...places, towns: undefined }, 'Han vuelto los pueblos de siempre.')}><Icon name="reset" size={20} />Los de siempre</button>}
+        </div>
+        <h3 className="cockpit-dialog__section">Tus destinos</h3>
         <div className="cockpit-list">
           {FIXED.map((kind) => <article key={kind}>
             <div><strong>{FIXED_NAMES[kind]}</strong><small>{places[kind] ? [places[kind].label, places[kind].address].filter(Boolean).join(' · ') : 'Sin dirección'}</small></div>
@@ -391,7 +431,7 @@ export function RoutePlanner({ initialView = 'go', places, onPlacesChange, lastK
         </div>
         {back}
       </>}
-      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' || view === 'stop' ? 'Al hablar, el navegador suele mandar la voz a Google para entenderla · Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap y, si no aparece, CartoCiudad (© Instituto Geográfico Nacional) y Wikipedia · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
+      {view !== 'edit' && <p className="cockpit-dialog__note cockpit-dialog__source">{view === 'go' || view === 'origin' || view === 'stop' || view === 'town' ? 'Al hablar, el navegador suele mandar la voz a Google para entenderla · Sugerencias al escribir: Photon (komoot) · ' : ''}Búsqueda: © colaboradores de OpenStreetMap y, si no aparece, CartoCiudad (© Instituto Geográfico Nacional) y Wikipedia · Ruta: OSRM o Valhalla (FOSSGIS)</p>}
     </DialogFrame>
   )
 }

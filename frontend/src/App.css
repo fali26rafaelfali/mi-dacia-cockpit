@@ -401,7 +401,8 @@ p.cockpit-alert{margin:0}
 .cockpit-dialog__icon{display:grid;place-items:center;flex:none;width:44px;height:44px;border-radius:14px;background:var(--accent-soft);color:var(--accent-text)}
 .cockpit-dialog__icon--danger{background:var(--danger-soft);color:var(--danger)}
 .cockpit-dialog__body,.cockpit-dialog__body form{display:grid;gap:12px}
-.cockpit-dialog__body{align-content:start;overflow-y:auto;overscroll-behavior:contain;padding:4px 18px 18px}
+/* Cada fila, lo que mida su texto: si no, al no caber todo se quedaban en su altura mínima y el texto se salía. */
+.cockpit-dialog__body{grid-auto-rows:max-content;align-content:start;overflow-y:auto;overscroll-behavior:contain;padding:4px 18px 18px}
 .cockpit-dialog p{margin:0;font-size:15px;line-height:1.5;overflow-wrap:anywhere;white-space:pre-wrap}
 .cockpit-dialog ul:not([role]){display:grid;gap:6px;margin:0;padding-left:20px;font-size:15px;line-height:1.45}
 .cockpit-dialog p.cockpit-dialog__note{color:var(--muted);font-size:13px}

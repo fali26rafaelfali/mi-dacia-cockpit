@@ -57,7 +57,9 @@ import { carriedStage, getGuidancePresentation, getNavigationInstruction, getRem
 import { selectFoodStopsAhead } from './features/map/routePlaces'
 import { isSamePlace, rememberDestination } from './features/places/places'
 import { useRouteContext } from './features/map/useRouteContext'
-import { rainPhrase, TOLL_PHRASE, townPhrase, VOICE_TEST } from './features/voice/phrases'
+import { loadTrafficKey, saveTrafficKey } from './features/traffic/trafficKey'
+import { useTraffic } from './features/traffic/useTraffic'
+import { rainPhrase, TOLL_PHRASE, townPhrase, TRAFFIC_NAMES, VOICE_TEST } from './features/voice/phrases'
 import { useDrivingLock } from './hooks/useDrivingLock'
 import { useSpeech } from './hooks/useSpeech'
 import { useSpeedWarning } from './hooks/useSpeedWarning'
@@ -123,6 +125,7 @@ function App() {
   const [rerouteFailed, setRerouteFailed] = useState(false)
   const [dialog, setDialog] = useState<Dialog | null>(unfinished && !auto ? 'resume' : null)
   const [settings, setSettings] = useState(() => cockpitStorage.loadSettings())
+  const [trafficKey, setTrafficKey] = useState(loadTrafficKey)
   const [refuels, setRefuels] = useState(() => cockpitStorage.loadRefuels())
   const [maintenance, setMaintenance] = useState(() => cockpitStorage.loadMaintenance())
   const [places, setPlaces] = useState(() => cockpitStorage.loadPlaces())
@@ -250,9 +253,16 @@ function App() {
   const estimatedGear = speed < 2 ? 'N' : speed < 18 ? '1ª' : speed < 32 ? '2ª' : speed < 48 ? '3ª' : speed < 68 ? '4ª' : speed < 88 ? '5ª' : '6ª'
   const navigation = getNavigationInstruction(route, drive.telemetry.distanceM, routeLabels.to)
   const guidance = getGuidancePresentation(navigation, drive.telemetry.roadName, routeLabels.to)
-  const remainingSeconds = getRemainingSeconds(route, drive.telemetry.distanceM)
+  /** Se ha elegido a dónde ir: no es la ruta de prueba. */
+  const chosen = destination !== DEMO_DESTINATION
   // Sin saber en qué punto de la ruta está el coche no se puede dar ni la llegada ni indicaciones de giro.
   const onRoute = driveMode === 'demo' || (real.hasFix && !real.offRoute && !resuming)
+  const traffic = useTraffic({
+    apiKey: settings.trafficEnabled ? trafficKey : '', route, distanceM: drive.telemetry.distanceM, onRoute: driveMode === 'real' && onRoute,
+    driving: driveMode === 'real' && chosen && real.telemetry.isPlaying, speedKph: speed, speak: speakAlert,
+  })
+  const freeSeconds = getRemainingSeconds(route, drive.telemetry.distanceM)
+  const remainingSeconds = freeSeconds === null ? null : freeSeconds + traffic.delayS
   const arrived = driveMode === 'real' && real.gpsCoordinate !== null &&
     (distanceBetween(real.gpsCoordinate, destination.coordinate) < ARRIVED_M || (onRoute && remainingM < ARRIVED_M))
   const guidanceNotice = onRoute ? undefined
@@ -261,8 +271,6 @@ function App() {
     : { title: 'Esperando señal GPS', detail: 'La guía empezará al tener tu posición' }
   const distanceLabel = !navigation.maneuver ? 'Fin de la ruta' : `${guidance.approachingTurn ? 'En' : 'Durante'} ${navigation.distanceLabel}`
   const rangeLeftKm = rangeKm(settings.car, settings.fuelType, fuelPercent)
-  /** Se ha elegido a dónde ir: no es la ruta de prueba. */
-  const chosen = destination !== DEMO_DESTINATION
   /** Hay un viaje al que añadirle paradas. En la demo vale también la ruta de prueba. */
   const hasTrip = chosen || driveMode === 'demo'
   const phone = usePhone()
@@ -320,8 +328,13 @@ function App() {
     label: settings.labels[settings.car], speak: speakAlert,
   })
   const { camera, section, zone } = roadAlerts
+  const { shown: incident } = traffic
+  const incidentM = incident ? incident.fromM - drive.telemetry.distanceM : 0
+  const trafficMinutes = Math.round(traffic.delayS / 60)
   const roadAlert = section ? { icon: 'camera' as const, title: section.averageKph === null ? 'Radar de tramo' : `Tu media: ${Math.round(section.averageKph)} km/h`, detail: `${section.averageKph === null ? 'Quedan' : 'Radar de tramo, quedan'} ${formatShortDistance(section.remainingM)}` }
     : camera ? { icon: 'camera' as const, title: `Radar ${camera.section ? 'de tramo' : 'fijo'} a ${formatShortDistance(camera.distanceM)}`, detail: camera.sure ? camera.road : 'Puede ser del otro sentido' }
+    : incident ? { icon: incident.kind === 'jam' ? 'car' as const : 'alert' as const, title: incidentM > 0 ? `${TRAFFIC_NAMES[incident.kind]} a ${formatShortDistance(incidentM)}` : TRAFFIC_NAMES[incident.kind],
+      detail: incidentM > 0 ? [incident.road, incident.delayS >= 60 && `+${Math.round(incident.delayS / 60)} min`].filter(Boolean).join(' · ') : `Quedan ${formatShortDistance(incident.toM - drive.telemetry.distanceM)}` }
     : zone && zone.distanceM <= ZONE_AHEAD_M ? { icon: 'leaf' as const, title: `Bajas emisiones a ${formatShortDistance(zone.distanceM)}`, detail: zone.zone.name } : null
   const zoneKey = zone ? `${destination.label}|${zone.zone.name}` : ''
   // Conduciendo no salen tarjetas sobre el mapa: lo que dirían queda en la barra de llegada, y en el primer semáforo no aparecen de golpe.
@@ -686,7 +699,7 @@ function App() {
   const noteListening = (listening: boolean) => { listeningRef.current = listening; if (listening) stopSpeaking() }
   const stopsText = stops.length && stopsInRoute ? stops.length === 1 ? '1 parada' : `${stops.length} paradas` : undefined
   /** Lo que hay por el camino, junto al destino. */
-  const onTheWay = [stopsText, hasTolls && onRoute && 'peaje', chosen && zone && 'bajas emisiones'].filter(Boolean).join(' · ') || undefined
+  const onTheWay = [trafficMinutes > 0 && `tráfico +${trafficMinutes} min`, stopsText, hasTolls && onRoute && 'peaje', chosen && zone && 'bajas emisiones'].filter(Boolean).join(' · ') || undefined
   const packBytes = useMemo(() => dialog === 'trip' ? estimatePackBytes(route) : 0, [dialog, route])
   const open = (name: Dialog) => () => setDialog(name)
   const alertCount = alerts.length === 1 ? '1 aviso' : `${alerts.length} avisos`
@@ -749,7 +762,7 @@ function App() {
           </div>
         </aside>
         <section className="cockpit-center-stage">
-          <CockpitMap carId={settings.car} route={route} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM} onWeather={setWeather}
+          <CockpitMap carId={settings.car} route={route} traffic={traffic.incidents} telemetry={drive.telemetry} liveTelemetry={drive.liveTelemetry} municipality={routeContext.municipality} inside={insideCar} onEnter={() => setInsideCar(true)} businessId={business?.id} onBusiness={setBusiness} onRainAhead={setRain} onAltitude={setAltitudeM} onWeather={setWeather}
             dash={{ speedKph: speed, rpm, arrow: guidanceNotice ? 'alert' : ARROW_ICONS[guidance.arrow] ?? 'straight', distance: guidanceNotice ? '' : navigation.maneuver ? navigation.distanceLabel : 'Fin', arrivalTime, remainingKm }} />
           <DriveHud notice={guidanceNotice} instruction={guidance.instruction} distanceLabel={distanceLabel} arrow={guidance.arrow} then={guidance.approachingTurn ? getThenInstruction(route, navigation) : null} roadAlert={roadAlert} lanes={navigation.distanceM <= 700 ? navigation.maneuver?.lanes : undefined} destination={shownLabels.to} onTheWay={onTheWay} onTripClick={() => setDialog('trip')} arrivalTime={arrivalTime} remainingKm={remainingKm} />
           {voiceOpen ? <VoiceDestination places={places} near={drive.telemetry.coordinate} lastKnown={real.lastFix} onGo={(here, to) => goFromHere(here, to, stops)} onListening={noteListening} speak={speakAlert} onClose={() => setVoiceOpen(false)} />
@@ -799,7 +812,7 @@ function App() {
       {dialog === 'refuels' && <RefuelsDialog fuel={settings.fuelType} onChange={setRefuels} onClose={closeDialog} />}
       {dialog === 'maintenance' && <MaintenanceDialog refuels={refuels} onChange={setMaintenance} onClose={closeDialog} />}
       {dialog === 'faults' && <FaultCodesDialog car={settings.car} onClose={closeDialog} />}
-      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} onAvoidTolls={(avoid) => { void quietlyAvoidTolls(avoid) }} voiceSupported={synthesisSupported || recordedVoice !== null} recordedVoice={recordedVoice} onTestVoice={() => { say(VOICE_TEST) }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} onClose={closeDialog} />}
+      {dialog === 'settings' && <SettingsDialog settings={settings} onChange={updateSettings} onAvoidTolls={(avoid) => { void quietlyAvoidTolls(avoid) }} voiceSupported={synthesisSupported || recordedVoice !== null} recordedVoice={recordedVoice} onTestVoice={() => { say(VOICE_TEST) }} wakeWanted={wakeWanted} wakeLabel={wakeLabel} onToggleWake={toggleWakeLock} trafficKey={trafficKey} onTrafficKey={(key) => { setTrafficKey(key); return saveTrafficKey(key) }} trafficStatus={traffic.status} onClose={closeDialog} />}
       {dialog === 'backup' && <BackupDialog lastBackupAt={lastBackupAt} onSave={exportBackup} onRestore={() => setDialog('restore')} onClose={closeDialog} />}
       {dialog === 'restore' && <RestoreDialog onRestored={reloadSaved} onClose={closeDialog} />}
       {dialog === 'sos' && <EmergencyDialog lastKnown={real.lastFix} onClose={closeDialog} />}

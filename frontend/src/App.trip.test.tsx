@@ -39,6 +39,9 @@ let spoken: string[]
 let routes: { places: Coordinate[]; free: boolean }[]
 /** Lo que contesta el servicio de peajes. */
 let tolled: 'yes' | 'no' | 'down'
+/** Lo que contesta TomTom, y cuántas veces se le ha preguntado. */
+let trafficReply: () => Response
+let trafficAsked: string[]
 
 const wait = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
 const sendFix = ([longitude, latitude]: Coordinate, speed = 15) => act(async () => {
@@ -83,8 +86,10 @@ beforeEach(() => {
   spoken = []
   routes = []
   tolled = 'no'
+  trafficAsked = []
+  trafficReply = () => Response.json({ incidents: [] })
   let nextId = 0
-  vi.stubGlobal('navigator', Object.assign(Object.create(window.navigator), {
+  vi.stubGlobal('navigator', Object.assign(Object.create(window.navigator, { onLine: { value: true } }), {
     geolocation: {
       watchPosition: (success: PositionCallback) => { nextId += 1; watchers.set(nextId, success); return nextId },
       clearWatch: (id: number) => { watchers.delete(id) },
@@ -99,6 +104,7 @@ beforeEach(() => {
       if (tolled === 'down') return new Response('', { status: 503 })
       return Response.json({ edges: [{ length: 1 }, { length: 6, toll: tolled === 'yes', names: ['AP-7'] }, { length: 1 }] })
     }
+    if (url.startsWith('https://api.tomtom.com/')) { trafficAsked.push(url); return trafficReply() }
     const free = url.includes('/route?json=')
     if (!free && !url.includes('router.project-osrm.org')) throw new TypeError('sin red')
     const places: Coordinate[] = free
@@ -669,4 +675,80 @@ test('en marcha se cambia de destino hablando', async () => {
   expect(panel()).toBeNull()
   expect(routes.at(-1)!.places).toEqual([HERE, BAR.coordinate])
   expect(eta().textContent).toContain('Casa')
+})
+
+const trafficSaid = () => spoken.filter((text) => /atasco|accidente/i.test(text))
+const withTraffic = (key = 'clave-inventada') => {
+  localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: false, trafficEnabled: true }))
+  if (key) localStorage.setItem('tomtom_key', key)
+}
+const jamAnswer = (iconCategory: number, fromLongitude: number, toLongitude: number, delay: number) =>
+  ({ type: 'Feature', geometry: { type: 'LineString', coordinates: [[fromLongitude, 36.23], [toLongitude, 36.23]] }, properties: { iconCategory, magnitudeOfDelay: 3, delay, roadNumbers: ['A-7'] } })
+
+test('avisa del accidente y del atasco de la ruta, y suma el retraso a la llegada', async () => {
+  vi.setSystemTime(new Date(2027, 0, 1, 12, 0))
+  withTraffic()
+  trafficReply = () => Response.json({ incidents: [jamAnswer(6, -5.38, -5.36, 480), jamAnswer(1, -5.361, -5.36, 0), jamAnswer(6, -5.34, -5.35, 900)] })
+  await goToTaller()
+  const before = eta().textContent
+  await wait(5_000)
+  expect(trafficAsked).toHaveLength(1)
+  // Diez minutos de ruta, y ocho más.
+  expect(before).toContain('12:10')
+  expect(eta().textContent).toContain('12:18')
+  expect(eta().textContent).toContain('tráfico +8 min')
+  expect(notice()).toBeNull()
+  await drive(HERE, [-5.392, 36.23], 24, 30)
+  expect(alertRow()).toMatch(/^Atasco a 1,1 kmA-7 · \+8 min$/)
+  expect(trafficSaid()[0]).toBe('Atasco a dos kilómetros')
+  // Ya dentro: cuánto queda, y luego el accidente.
+  await drive([-5.392, 36.23], [-5.375, 36.23], 50, 30)
+  expect(alertRow()).toMatch(/^Accidente a 1,3 kmA-7$/)
+  await drive([-5.375, 36.23], [-5.358, 36.23], 50, 30)
+  expect(alertRow()).toBeNull()
+  expect(trafficSaid()).toHaveLength(2)
+  expect(eta().textContent).not.toContain('tráfico')
+  // Un viaje de dos minutos: una sola pregunta.
+  expect(trafficAsked).toHaveLength(1)
+  await wait(120_000)
+  expect(trafficAsked).toHaveLength(2)
+})
+
+test('sin clave, sin conducir o en la demo no se pregunta nada', async () => {
+  withTraffic('')
+  await goToTaller()
+  await wait(20_000)
+  expect(trafficAsked).toEqual([])
+  cleanup()
+  withTraffic()
+  localStorage.removeItem('cockpit_active_destination')
+  render(<App />)
+  await wait(100)
+  press('Probar demo')
+  await wait(20_000)
+  expect(trafficAsked).toEqual([])
+})
+
+test('la clave se prueba antes de guardarla, y si es mala lo dice', async () => {
+  render(<App />)
+  await wait(100)
+  fireEvent.click(screen.getByLabelText('Abrir menú'))
+  press(/^Ajustes/)
+  fireEvent.click(screen.getByRole('switch', { name: /^Tráfico y accidentes/ }))
+  trafficReply = () => new Response('{}', { status: 403 })
+  fireEvent.change(screen.getByLabelText('Clave de TomTom'), { target: { value: ' clave-mala ' } })
+  press('Comprobar y guardar')
+  await wait(100)
+  expect(screen.getByRole('alert').textContent).toContain('TomTom no acepta la clave')
+  expect(localStorage.getItem('tomtom_key')).toBeNull()
+  trafficReply = () => Response.json({ incidents: [] })
+  fireEvent.change(screen.getByLabelText('Clave de TomTom'), { target: { value: 'clave-inventada' } })
+  press('Comprobar y guardar')
+  await wait(100)
+  expect(dialogText()).toContain('La clave funciona y está guardada')
+  expect(dialogText()).not.toContain('clave-inventada')
+  expect(localStorage.getItem('tomtom_key')).toBe('clave-inventada')
+  expect(localStorage.getItem('cockpit_settings')).not.toContain('clave-inventada')
+  press('Quitar la clave de TomTom')
+  expect(localStorage.getItem('tomtom_key')).toBeNull()
 })

@@ -59,15 +59,15 @@ const METRES_PER_DEGREE = 111_320
 
 interface Pass { atM: number; offsetM: number }
 
-const cellOf = (value: number) => Math.floor(value / CELL_DEG)
+const cellOf = (value: number, cellDeg: number) => Math.floor(value / cellDeg)
 const cellKey = (x: number, y: number) => `${x}|${y}`
 
 /** Los trozos de la ruta que caen en cada cuadro. */
-function indexRoute(points: readonly RoutePoint[]): Map<string, number[]> {
+export function indexRoute(points: readonly RoutePoint[], cellDeg = CELL_DEG): Map<string, number[]> {
   const cells = new Map<string, number[]>()
   for (let index = 1; index < points.length; index += 1) {
     const [longitude, latitude] = points[index].coordinate
-    const key = cellKey(cellOf(longitude), cellOf(latitude))
+    const key = cellKey(cellOf(longitude, cellDeg), cellOf(latitude, cellDeg))
     const cell = cells.get(key)
     if (cell) cell.push(index)
     else cells.set(key, [index])
@@ -76,9 +76,9 @@ function indexRoute(points: readonly RoutePoint[]): Map<string, number[]> {
 }
 
 /** Cada vez que la ruta pasa junto a un sitio, y a cuántos metros. */
-function passesNear(points: readonly RoutePoint[], cells: Map<string, number[]>, [longitude, latitude]: Coordinate, limitM: number): Pass[] {
-  const x = cellOf(longitude)
-  const y = cellOf(latitude)
+export function passesNear(points: readonly RoutePoint[], cells: Map<string, number[]>, [longitude, latitude]: Coordinate, limitM: number, cellDeg = CELL_DEG): Pass[] {
+  const x = cellOf(longitude, cellDeg)
+  const y = cellOf(latitude, cellDeg)
   const near = [-1, 0, 1].flatMap((dx) => [-1, 0, 1].flatMap((dy) => cells.get(cellKey(x + dx, y + dy)) ?? [])).sort((a, b) => a - b)
   const metresPerLongitude = METRES_PER_DEGREE * Math.cos(latitude * Math.PI / 180)
   const passes: Pass[] = []

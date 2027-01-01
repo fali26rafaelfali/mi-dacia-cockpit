@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent } from 'react'
 import { Speedometer, Tachometer, TripDial } from './components/Gauges'
-import { Header, MovingActions, QuickActions, SideMenu, Tabs, ToolDialog } from './components/Navigation'
+import { Header, MovingActions, PhoneDrive, QuickActions, SideMenu, Tabs, ToolDialog } from './components/Navigation'
 import type { SideMenuSection } from './components/Navigation'
 import { DriveHud, EnginePanel, StatusStrip, TripPanel, VehicleStatus } from './components/Panels'
 import { Icon, type IconName } from './components/Icon'
@@ -62,6 +62,7 @@ import { useDrivingLock } from './hooks/useDrivingLock'
 import { useSpeech } from './hooks/useSpeech'
 import { useSpeedWarning } from './hooks/useSpeedWarning'
 import { useObd } from './hooks/useObd'
+import { usePhone } from './hooks/usePhone'
 import { useResolvedTheme } from './hooks/useResolvedTheme'
 import { useWakeLock } from './hooks/useWakeLock'
 import { ARROW_ICONS } from './components/arrowIcons'
@@ -264,6 +265,9 @@ function App() {
   const chosen = destination !== DEMO_DESTINATION
   /** Hay un viaje al que añadirle paradas. En la demo vale también la ruta de prueba. */
   const hasTrip = chosen || driveMode === 'demo'
+  const phone = usePhone()
+  /** En el móvil, mientras se navega, solo el mapa. Sin destino no, hasta arrancar: habrá que poder elegirlo. Si falla el GPS antes de empezar tampoco: el aviso no se vería. */
+  const mapOnly = phone && !insideCar && drive.telemetry.isPlaying && (driveMode === 'demo' || ((chosen || underway) && (real.hasFix || !real.error)))
   const pack = useRoutePack()
   const tolls = useTolls(route, chosen && !awaitingRoute)
   const pendingTolls = tolls.state === 'known' ? tollsAhead(tolls.stretches, drive.telemetry.distanceM) : []
@@ -713,7 +717,7 @@ function App() {
   ]
 
   return (
-    <main className={`cockpit-shell${hudMode ? ' cockpit-shell--hud' : ''}${locked ? ' cockpit-shell--locked' : ''}`} data-theme={resolvedTheme} onClickCapture={guardTouch}>
+    <main className={`cockpit-shell${hudMode ? ' cockpit-shell--hud' : ''}${locked ? ' cockpit-shell--locked' : ''}${phone ? ' cockpit-shell--phone' : ''}${mapOnly ? ' cockpit-shell--map-only' : ''}`} data-theme={resolvedTheme} onClickCapture={guardTouch}>
       <Header time={clock} title={`Mi ${car.brand}`} profileName={car.model} connected={headerStatus.connected} statusLabel={headerStatus.label} weather={awaitingRoute ? null : weather} onMenuClick={() => setMenuOpen(true)}>
         <div className="cockpit-segmented cockpit-drive-mode" role="group" aria-label="Modo de conducción">
           <button className={driveMode === 'demo' ? 'is-active' : ''} type="button" aria-pressed={driveMode === 'demo'} onClick={() => setDriveMode('demo')}>DEMO</button>
@@ -761,6 +765,7 @@ function App() {
             } }} onDismiss={() => setTollsSeenFor(destination)} />
             : chosen && zone && zoneSeen !== zoneKey ? <TripNotice key={zoneKey} icon="leaf" title="Zona de bajas emisiones" detail={`${zone.zone.name}. ${describeZone(zone)}`} seconds={15} action={settings.labels[settings.car] || locked ? undefined : { label: 'Etiqueta', onClick: () => { setZoneSeen(zoneKey); setDialog('settings') } }} onDismiss={() => setZoneSeen(zoneKey)} />
             : parkedNotice && <TripNotice key="parked" icon="parking" title="Aparcamiento guardado" detail="Está en «¿Dónde aparqué?»" seconds={10} onDismiss={() => setParkedNotice(false)} />}
+          {mapOnly && <PhoneDrive speed={speed} warningKph={settings.speedWarningKph ?? undefined} error={driveMode === 'real' ? real.error : null} locked={locked} onPause={drive.pause} onVoice={() => setVoiceOpen(true)} onSos={() => setDialog('sos')} />}
           {insideCar && <div className="cockpit-seat-actions" data-on-the-move>
             <button type="button" className="cockpit-button" onClick={() => setInsideCar(false)}><Icon name="close" size={20} />Salir del coche</button>
             <button type="button" className="cockpit-icon-button" disabled={!routeReady} aria-label={drive.telemetry.isPlaying ? 'Pausar' : 'Continuar'} onClick={drive.telemetry.isPlaying ? drive.pause : drive.play}><Icon name={drive.telemetry.isPlaying ? 'pause' : 'play'} size={20} /></button>

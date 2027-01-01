@@ -149,6 +149,50 @@ test('una parada se añade sin perder el destino, y al pasar por ella se quita s
   expect(routes).toHaveLength(asked)
 })
 
+test('en el móvil, al navegar queda solo el mapa, con la velocidad y la pausa, y al parar vuelve todo', async () => {
+  localStorage.setItem('cockpit_settings', JSON.stringify({ lockWhileMoving: true }))
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), addEventListener: () => undefined, removeEventListener: () => undefined }))
+  const mapOnly = () => document.querySelector('main')!.classList.contains('cockpit-shell--map-only')
+  const onMap = () => [...document.querySelectorAll('.cockpit-phone-actions button')].map((button) => button.getAttribute('aria-label'))
+  render(<App />)
+  await wait(100)
+  expect(mapOnly()).toBe(false)
+  press('Probar demo')
+  expect(mapOnly()).toBe(true)
+  expect(onMap()).toEqual(['Pausar'])
+  press('Pausar')
+  expect(mapOnly()).toBe(false)
+
+  // Con el GPS y sin destino hace falta el botón de elegirlo: se queda todo hasta arrancar.
+  press('REAL GPS')
+  await sendFix(HERE, 0)
+  expect(mapOnly()).toBe(false)
+  await drive(HERE, [-5.39, 36.23], 4)
+  expect(mapOnly()).toBe(true)
+  expect(onMap()).toEqual(['SOS', 'Decir destino', 'Pausar'])
+  expect(document.querySelector('.cockpit-phone-speed')!.textContent).toBe('54km/h')
+  // En un semáforo la pantalla no cambia.
+  for (let second = 0; second < 20; second += 1) { await sendFix([-5.39, 36.23], 0); await wait(1_000) }
+  expect(onMap()).toEqual(['Pausar'])
+  expect(mapOnly()).toBe(true)
+  press('Pausar')
+  expect(mapOnly()).toBe(false)
+})
+
+test('en el móvil, si no se da permiso de ubicación el aviso se ve y los botones siguen ahí', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: query.includes('max-width'), addEventListener: () => undefined, removeEventListener: () => undefined }))
+  let refuse: PositionErrorCallback = () => undefined
+  const { geolocation } = navigator
+  Object.assign(geolocation, { watchPosition: (_: PositionCallback, fail: PositionErrorCallback) => { refuse = fail; return 1 } })
+  leaveHalfway(1)
+  render(<App />)
+  await wait(100)
+  act(() => refuse({ code: 1, PERMISSION_DENIED: 1, POSITION_UNAVAILABLE: 2, TIMEOUT: 3, message: '' }))
+  expect(document.querySelector('main')!.classList.contains('cockpit-shell--map-only')).toBe(false)
+  expect(screen.getByText(/Permiso de ubicación denegado/)).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Ruta' })).toBeTruthy()
+})
+
 test('una parada puesta antes que el destino se queda a la vista y entra en la ruta que se elija', async () => {
   localStorage.setItem('cockpit_places', JSON.stringify({ home: null, work: null, recent: [{ ...TALLER, at: 2 }, { ...BAR, at: 1 }] }))
   render(<App />)

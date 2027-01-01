@@ -154,7 +154,7 @@ test('sin OBD el cuentavueltas no enseña un cero inventado', async () => {
 test('el tema automático sigue al de la tablet', async () => {
   let light = true
   let notify = () => undefined as void
-  vi.stubGlobal('matchMedia', () => ({ get matches() { return light }, addEventListener: (_: string, listener: () => void) => { notify = listener }, removeEventListener: () => undefined }))
+  vi.stubGlobal('matchMedia', (query: string) => query.includes('max-width') ? { matches: false, addEventListener: () => undefined, removeEventListener: () => undefined } : ({ get matches() { return light }, addEventListener: (_: string, listener: () => void) => { notify = listener }, removeEventListener: () => undefined }))
   localStorage.setItem('cockpit_theme', 'system')
   render(<App />)
   await wait(100)

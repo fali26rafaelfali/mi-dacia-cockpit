@@ -5,13 +5,15 @@ const TILE_DEG = .005
 /** Lo que se pide a los lados de la ruta. */
 const MARGIN_DEG = .0014
 
+export const tileAt = (longitude: number, latitude: number) => `${Math.floor(longitude / TILE_DEG)}:${Math.floor(latitude / TILE_DEG)}`
+
 /** Casillas del mapa por las que pasa un tramo de la ruta. Al recalcular solo se piden las que faltan. */
 export function tilesAlong(route: DriveRoute, fromM: number, toM: number): Set<string> {
   const tiles = new Set<string>()
   for (const { distanceM, coordinate: [longitude, latitude] } of route.points) {
     if (distanceM < fromM || distanceM > toM) continue
     for (const dx of [-MARGIN_DEG, MARGIN_DEG]) for (const dy of [-MARGIN_DEG, MARGIN_DEG]) {
-      tiles.add(`${Math.floor((longitude + dx) / TILE_DEG)}:${Math.floor((latitude + dy) / TILE_DEG)}`)
+      tiles.add(tileAt(longitude + dx, latitude + dy))
     }
   }
   return tiles

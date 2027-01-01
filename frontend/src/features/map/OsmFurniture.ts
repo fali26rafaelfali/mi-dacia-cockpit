@@ -11,6 +11,7 @@ import { TreeLayer } from './treeLayer'
 import { ISLANDS, ISLAND_LAYERS, installIslands, islandFeatures } from './roundabouts'
 import type { DriveRoute } from './types'
 import { projectOnRoute } from './vehicleMotion'
+import { roundaboutsMissing, savedRoundabouts, type SavedRoundabout } from './zoneRoundabouts'
 
 interface OverpassResponse {
   elements?: OsmElement[]
@@ -28,6 +29,8 @@ interface Furniture {
   trees: TreeLayer
   batches: Batch[]
   peaks: OsmElement[]
+  /** Las rotondas que la app lleva guardadas. */
+  saved: readonly SavedRoundabout[]
   arranged: boolean
 }
 
@@ -79,7 +82,7 @@ export function installOsmFurniture(map: MapLibreMap): void {
   installIslands(map)
   const trees = new TreeLayer('osm-trees', lightOf)
   map.addLayer(trees)
-  furniture.set(map, { trees, batches: [], peaks: [], arranged: false })
+  furniture.set(map, { trees, batches: [], peaks: [], saved: [], arranged: false })
   // Si la tablet reinicia la tarjeta gráfica, MapLibre rehace sus capas, pero no las propias.
   map.on('webglcontextlost', () => trees.forget())
   map.on('webglcontextrestored', () => {
@@ -131,9 +134,14 @@ function arrange(map: MapLibreMap, state: Furniture, latitude: number): void {
 }
 
 /** Pinta lo que se sepa de este tramo de la ruta. */
-function show(map: MapLibreMap, { trees, batches, peaks }: Furniture, route: DriveRoute, fromM: number, toM: number): number {
+function show(map: MapLibreMap, { trees, batches, peaks, saved }: Furniture, route: DriveRoute, fromM: number, toM: number): number {
   const elements = new Map<string, OsmElement>()
   for (const batch of batches) for (const element of batch.elements) elements.set(`${element.type}${element.id}`, element)
+  const known = new Set(batches.flatMap(({ tiles }) => [...tiles]))
+  for (const way of roundaboutsMissing(saved, tilesAlong(route, fromM, toM), known)) {
+    const key = `${way.type}${way.id}`
+    if (!elements.has(key)) elements.set(key, way)
+  }
   const roadside = planRoadside([...elements.values()], route, fromM, toM)
   trees.set(roadside.trees, roadside.lamps)
   const features = [
@@ -195,6 +203,8 @@ export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, 
   const state = furniture.get(map)
   if (!state) return 0
   arrange(map, state, route.points[0].coordinate[1])
+  if (!state.saved.length) state.saved = await savedRoundabouts()
+  if (signal.aborted) return 0
 
   let shown = [0, 0]
   const loadFrom = async (startM: number): Promise<number> => {
@@ -215,7 +225,7 @@ export async function loadRealOsmFurniture(map: MapLibreMap, route: DriveRoute, 
       if (signal.aborted) return 0
       for (const { tiles, elements } of saved) keep(tiles, elements)
       // Mientras llega lo que falta, lo que ya había se recoloca para esta ruta.
-      if (state.batches.length) show(map, state, route, fromM, toM)
+      if (state.batches.length || roundaboutsMissing(state.saved, wanted, new Set()).length) show(map, state, route, fromM, toM)
       // Lo guardado hace mucho se vuelve a pedir, pero mientras tanto ya se ve.
       const missing = without(notLoaded, saved.filter(({ fresh }) => fresh))
       if (missing.size) {

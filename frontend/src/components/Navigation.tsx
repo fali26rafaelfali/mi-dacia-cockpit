@@ -113,6 +113,32 @@ export function MovingActions({ onVoice, onSos }: { onVoice: () => void; onSos: 
   )
 }
 
+/** Navegando en el móvil el mapa lo ocupa todo: aquí queda lo que no puede faltar. */
+export function PhoneDrive({ speed, warningKph, error, locked, onPause, onVoice, onSos }: {
+  speed: number
+  /** Aviso que ha elegido el conductor. */
+  warningKph?: number
+  error?: string | null
+  /** En marcha con el GPS: hacen falta el micrófono y la emergencia. */
+  locked: boolean
+  onPause: () => void
+  onVoice: () => void
+  onSos: () => void
+}) {
+  const shown = Math.round(speed)
+  return (
+    <>
+      <div className={warningKph !== undefined && shown >= warningKph ? 'cockpit-phone-speed is-fast' : 'cockpit-phone-speed'} role="img" aria-label={`Velocidad: ${shown} km/h`}><strong>{shown}</strong><small>km/h</small></div>
+      {error && <p className="cockpit-gps-error cockpit-phone-error">{error}</p>}
+      <nav className="cockpit-phone-actions" aria-label="Acciones en marcha" data-on-the-move>
+        {locked && <button type="button" aria-label="SOS" className="is-sos" onClick={onSos}><Icon name="phone" size={24} /></button>}
+        {locked && <button type="button" aria-label="Decir destino" onClick={onVoice}><Icon name="mic" size={26} /></button>}
+        <button type="button" aria-label="Pausar" className="is-main" onClick={onPause}><Icon name="pause" size={26} /></button>
+      </nav>
+    </>
+  )
+}
+
 export interface SideMenuItem {
   id: string
   label: string

@@ -41,6 +41,8 @@ const MAX_SLOPE_DEG = 9
 const WHEEL_STIFFNESS = 9
 /** En un móvil las etiquetas ocupan media pantalla: ahí el coche va más arriba para que no lo tapen. */
 const NARROW_MAP_PX = 480
+/** Estrecho pero así de alto es un móvil navegando: sobra sitio abajo, y por delante del coche se ve más calle. */
+const TALL_MAP = 1.55
 
 interface VehicleMarker {
   getElement(): HTMLElement
@@ -322,7 +324,7 @@ export function animateDriveMap({ map, marker, car, carCanvas, ground, pinCar, r
       pitch: landscape?.current ? landscapePitch(zoom) : pitchForZoom(zoom),
       // En Paisaje se ve el horizonte, y MapLibre pinta el cielo como si el centro no se hubiera movido.
       // De lejos no hay carretera que ver por delante: el coche vuelve al centro.
-      top: landscape?.current ? 0 : Math.round(clientHeight * (clientWidth < NARROW_MAP_PX ? .06 : .28) * Math.min(1, Math.max(0, (zoom - 11) / 2))),
+      top: landscape?.current ? 0 : Math.round(clientHeight * (clientWidth < NARROW_MAP_PX && clientHeight < clientWidth * TALL_MAP ? .06 : .28) * Math.min(1, Math.max(0, (zoom - 11) / 2))),
     }
     if (blend) {
       blend.elapsedS += dt

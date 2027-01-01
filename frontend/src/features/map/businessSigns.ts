@@ -228,7 +228,7 @@ export function installBusinessSigns(map: MapLibreMap, { live, following, onPick
     const container = map.getContainer()
     const origin = container.getBoundingClientRect()
     const stage = container.closest('.cockpit-center-stage') ?? container.parentElement
-    covered = [...stage?.querySelectorAll('.cockpit-turn,.cockpit-map-tools,.cockpit-map-actions>button,.cockpit-map-place>span,.cockpit-eta,.cockpit-seat-actions') ?? []].flatMap((element) => {
+    covered = [...stage?.querySelectorAll('.cockpit-turn,.cockpit-map-tools,.cockpit-map-actions>button,.cockpit-map-place>span,.cockpit-eta,.cockpit-seat-actions,.cockpit-phone-speed,.cockpit-phone-actions>button') ?? []].flatMap((element) => {
       const { left, top, right, bottom } = element.getBoundingClientRect()
       return right > left ? [{ left: left - origin.left, top: top - origin.top, right: right - origin.left, bottom: bottom - origin.top }] : []
     })

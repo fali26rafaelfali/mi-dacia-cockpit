@@ -2,6 +2,7 @@ import { SPEED_WARNING_RANGE } from '../../core/storage'
 import { RECORDED_FAR_M, RECORDED_NEAR_M, recordedGuidance } from '../map/navigation'
 import type { RainAhead } from '../map/routeWeather'
 import type { RouteManeuver } from '../map/types'
+import type { TrafficKind } from '../traffic/traffic'
 
 export const VOICE_TEST = 'La voz funciona. Así sonarán las indicaciones.'
 export const townPhrase = (town: string) => `Circulas por ${town}`
@@ -22,10 +23,15 @@ export const cameraPhrase = (section: boolean, distanceM: number) => sayCamera(s
 export const SECTION_START_PHRASE = 'Empieza el radar de tramo'
 export const SECTION_END_PHRASE = 'Fin del radar de tramo'
 export const zonePhrase = (forbidden: boolean) => `Vas a entrar en una zona de bajas emisiones. ${forbidden ? 'Este coche no tiene etiqueta' : 'Comprueba si este coche puede'}`
+export const TRAFFIC_NAMES: Record<TrafficKind, string> = { accident: 'Accidente', jam: 'Atasco', closed: 'Carretera cortada', lane: 'Carril cortado', works: 'Obras', breakdown: 'Coche averiado', danger: 'Peligro' }
+const TRAFFIC_PLACES: typeof CAMERA_PLACES = [[2_500, 'a tres kilómetros'], [1_500, 'a dos kilómetros'], ...CAMERA_PLACES]
+const sayTraffic = (kind: TrafficKind, place: string) => `${TRAFFIC_NAMES[kind]} ${place}`
+export const trafficPhrase = (kind: TrafficKind, distanceM: number) => sayTraffic(kind, TRAFFIC_PLACES.find(([fromM]) => distanceM >= fromM)![1])
 /** Las dice la voz de la tablet hasta que se graben: entonces pasan a `phrasesToRecord`. */
 export const NOT_RECORDED = [
   ...[false, true].flatMap((section) => CAMERA_PLACES.map(([, place]) => sayCamera(section, place))),
   SECTION_START_PHRASE, SECTION_END_PHRASE, zonePhrase(true), zonePhrase(false),
+  ...(Object.keys(TRAFFIC_NAMES) as TrafficKind[]).flatMap((kind) => TRAFFIC_PLACES.map(([, place]) => sayTraffic(kind, place))),
 ]
 
 /** Los demás pueblos los dice la voz de la tablet. */

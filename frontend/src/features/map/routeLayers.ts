@@ -3,6 +3,7 @@ import { drivePath } from './drivePath'
 import { installManeuverPreview, scaleManeuverPreview } from './Maneuvers3D'
 import { ON_THE_GROUND, createDrawing } from './mapDrawing'
 import { laneMeasures, laneWidth, realWidth, scaleStreets } from './scale'
+import type { RouteIncident } from '../traffic/traffic'
 import { dressStreets } from './streetColours'
 import type { Coordinate, DriveRoute, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
@@ -77,7 +78,7 @@ export function routeArrows(route: DriveRoute) {
 
 export function installRouteLayers(map: MapLibreMap): void {
   addImages(map)
-  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-stops', 'route-destination']) map.addSource(source, { ...ON_THE_GROUND, data: nothing })
+  for (const source of ['demo-route', 'route-travelled', 'route-arrows', 'route-stops', 'route-destination', 'route-traffic']) map.addSource(source, { ...ON_THE_GROUND, data: nothing })
   const layers = map.getStyle().layers
   // Debajo de los edificios (se ve a través de ellos) y de los nombres de las calles.
   const buildings = layers.find(({ id }) => id === 'building-3d')?.id ?? layers.find(({ type }) => type === 'symbol')?.id
@@ -94,6 +95,7 @@ export function installRouteLayers(map: MapLibreMap): void {
   }
   map.addLayer({ id: 'demo-route-casing', type: 'line', source: 'demo-route', layout, paint: { 'line-color': '#0a3a73' } }, buildings)
   map.addLayer({ id: 'demo-route-line', type: 'line', source: 'demo-route', layout, paint: { 'line-color': '#1f86f5' } }, buildings)
+  map.addLayer({ id: 'route-traffic-line', type: 'line', source: 'route-traffic', layout, paint: { 'line-color': ['case', ['get', 'severe'], '#d8322a', '#f0861c'] } }, buildings)
   map.addLayer({ id: 'route-travelled-line', type: 'line', source: 'route-travelled', layout, paint: { 'line-color': '#8d9fb0' } }, buildings)
   map.addLayer({
     id: 'demo-route-arrows', type: 'symbol', source: 'route-arrows', minzoom: 15,
@@ -138,13 +140,29 @@ export function showRoute(map: MapLibreMap, route: DriveRoute): void {
   map.setLayoutProperty('demo-route-arrows', 'icon-size', ['interpolate', ['exponential', 2], ['zoom'], ...arrowSize] as unknown as ExpressionSpecification)
 }
 
+/** Un accidente es un punto: sin esto no se vería en la línea. */
+const SHORTEST_TRAFFIC_M = 120
+
+/** Los tramos con problemas, en naranja o en rojo sobre la línea de la ruta. Lo ya recorrido los tapa. */
+export function showTraffic(map: MapLibreMap, route: DriveRoute, incidents: readonly Pick<RouteIncident, 'fromM' | 'toM' | 'severe'>[]): void {
+  const path = drivePath(route)
+  const source = map.getSource('route-traffic') as GeoJSONSource | undefined
+  // Lo grave, encima.
+  const features = incidents.toSorted((a, b) => Number(a.severe) - Number(b.severe)).map(({ fromM, toM, severe }) => ({
+    ...line(sliceRoute(path, fromM, Math.max(toM, fromM + SHORTEST_TRAFFIC_M))), properties: { severe },
+  }))
+  source?.setData({ type: 'FeatureCollection', features })
+}
+
 /** Vista desde el asiento la ruta es una cinta estrecha sobre el asfalto: a todo lo ancho del carril no se veía la calle. */
 export function scaleRoute(map: MapLibreMap, route: DriveRoute, seat: boolean): void {
   if (!map.getLayer('demo-route-line')) return
   const latitude = route.points[0].coordinate[1]
   map.setPaintProperty('demo-route-casing', 'line-width', laneWidth(latitude, 1.16, 4))
-  map.setPaintProperty('demo-route-line', 'line-width', seat ? realWidth(SEAT_ROUTE_M, latitude, () => 1) : laneWidth(latitude))
-  map.setPaintProperty('demo-route-line', 'line-opacity', seat ? .82 : 1)
+  for (const id of ['demo-route-line', 'route-traffic-line']) {
+    map.setPaintProperty(id, 'line-width', seat ? realWidth(SEAT_ROUTE_M, latitude, () => 1) : laneWidth(latitude))
+    map.setPaintProperty(id, 'line-opacity', seat ? .82 : 1)
+  }
   map.setPaintProperty('route-travelled-line', 'line-width', laneWidth(latitude))
   for (const id of ['demo-route-casing', 'route-travelled-line']) map.setLayoutProperty(id, 'visibility', seat ? 'none' : 'visible')
   scaleManeuverPreview(map, latitude, seat)

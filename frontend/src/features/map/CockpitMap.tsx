@@ -16,7 +16,8 @@ import { installAdaptiveQuality } from './MapEnvironment'
 import { COVERED, OVERVIEW_MAX_ZOOM, pitchForZoom } from './followCamera'
 import { labelInSpanish } from './mapLabels'
 import { RELIEF_PROTOCOL, RELIEF_TILES, reliefTile } from './reliefGaps'
-import { installRouteLayers, scaleRoute, showRoute } from './routeLayers'
+import type { RouteIncident } from '../traffic/traffic'
+import { installRouteLayers, scaleRoute, showRoute, showTraffic } from './routeLayers'
 import { cabinLayout, enterSeat, leaveSeat, preloadCabin, type CabinLayout } from './seatView'
 import type { RainAhead } from './routeWeather'
 import { followWeather, type ShownWeather } from './weatherDrive'
@@ -59,9 +60,13 @@ function dressVehicle({ car, carCanvas, pinCar }: VehicleParts, id: CarId) {
   pinCar.src = carImage(images.top)
 }
 
+const NO_TRAFFIC: RouteIncident[] = []
+
 interface CockpitMapProps {
   carId: CarId
   route: DriveRoute
+  /** Los atascos y accidentes que hay en ella. */
+  traffic?: RouteIncident[]
   telemetry: DriveTelemetry
   liveTelemetry: { current: DriveTelemetry }
   municipality?: string | null
@@ -81,7 +86,7 @@ interface CockpitMapProps {
   onWeather?: (shown: ShownWeather) => void
 }
 
-export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude, onWeather }: CockpitMapProps) {
+export function CockpitMap({ carId, route, traffic = NO_TRAFFIC, telemetry, liveTelemetry, municipality, inside, onEnter, dash, businessId = null, onBusiness, onRainAhead, onAltitude, onWeather }: CockpitMapProps) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const mapRef = useRef<MapLibreMap | null>(null)
@@ -314,6 +319,10 @@ export function CockpitMap({ carId, route, telemetry, liveTelemetry, municipalit
       controller.abort()
     }
   }, [route, ready, liveTelemetry])
+
+  useEffect(() => {
+    if (ready && mapRef.current) showTraffic(mapRef.current, route, traffic)
+  }, [ready, route, traffic])
 
   useEffect(() => {
     if (ready && mapRef.current) putNamesOnGround(mapRef.current, landscape)

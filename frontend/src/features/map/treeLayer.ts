@@ -1,6 +1,6 @@
 import { MercatorCoordinate, type CustomLayerInterface, type CustomRenderMethodInput, type Map as MapLibreMap, type MapSourceDataEvent } from 'maplibre-gl'
 import { NIGHT_WINDOWS, type LandscapeLight, type Rgb } from './landscapeLight'
-import { TREE_KINDS, type StreetLamp, type StreetTree } from './roadside'
+import { GARDEN_KINDS, TREE_KINDS, type GardenKind, type StreetLamp, type StreetTree } from './roadside'
 import type { Coordinate } from './types'
 
 /**
@@ -9,8 +9,8 @@ import type { Coordinate } from './types'
  * solo se calcula una matriz por imagen, haya diez o mil.
  */
 
-/** Hoja de dibujos hecha en Blender: cuatro por fila, dos de cada especie y la farola al final. */
-const SHEET = { file: 'arboles.webp', columns: 4, rows: 3 }
+/** Hoja de dibujos hecha en Blender: cuatro por fila, dos de cada especie, la farola y las matas. */
+const SHEET = { file: 'arboles.webp', columns: 4, rows: 4 }
 /** Inclinación con la que se dibujaron y dónde queda el pie, desde abajo. */
 const DRAWN_PITCH = 56 * Math.PI / 180
 const FOOT = .05
@@ -21,6 +21,14 @@ const DRAWN: Record<typeof TREE_KINDS[number], { frameM: number; heightM: number
   naranjo: { frameM: 5, heightM: 4.3 },
   ficus: { frameM: 8, heightM: 6.9 },
   frondoso: { frameM: 9.4, heightM: 8.3 },
+}
+/** Las matas de jardín: un solo dibujo de cada una. */
+const GARDEN: Record<GardenKind, { frameM: number; heightM: number }> = {
+  arbusto: { frameM: 2.2, heightM: 1.2 },
+  adelfa: { frameM: 3.4, heightM: 2.6 },
+  lavanda: { frameM: 1.7, heightM: .8 },
+  flores: { frameM: 2.1, heightM: .35 },
+  roca: { frameM: 2.1, heightM: .7 },
 }
 const LAMP = { cell: TREE_KINDS.length * 2, frameM: 8.6 }
 /** Aparecen poco a poco al acercar el mapa. */
@@ -129,8 +137,9 @@ export function localMatrix(matrix: ArrayLike<number>, x: number, y: number, uni
 
 /** Casilla de la hoja y metros que abarca, con un tamaño algo distinto para cada árbol. */
 export function treeLook({ kind, variety, heightM }: StreetTree): [cell: number, frameM: number] {
-  const { frameM, heightM: drawnM } = DRAWN[kind]
-  const cell = TREE_KINDS.indexOf(kind) * 2 + (variety < .5 ? 0 : 1)
+  const tree = TREE_KINDS.find((name) => name === kind)
+  const { frameM, heightM: drawnM } = tree ? DRAWN[tree] : GARDEN[kind as GardenKind]
+  const cell = tree ? TREE_KINDS.indexOf(tree) * 2 + (variety < .5 ? 0 : 1) : LAMP.cell + 1 + GARDEN_KINDS.indexOf(kind as GardenKind)
   const scale = heightM === undefined ? .78 + variety * 7 % 1 * .4 : Math.min(1.7, Math.max(.45, heightM / drawnM))
   return [cell, frameM * scale]
 }

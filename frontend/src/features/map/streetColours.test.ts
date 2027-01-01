@@ -31,10 +31,12 @@ test('de noche se oscurecen los colores de dentro de una expresión sin tocar lo
 test('las calles se apagan de noche y por la mañana vuelven, sin tocar la ruta ni los límites', () => {
   const { map, paint, changes } = fakeMap()
   dressStreets(map, { night: false })
-  expect(paint.road_minor_casing).toBe('#aaa49c')
+  expect(paint.road_minor_casing).toEqual(['interpolate', ['linear'], ['zoom'], 14.6, '#cfcdca', 15.6, '#8d877d'])
+  // El que ya cambiaba con el zoom sigue siendo un solo cambio, con las paradas en orden.
+  expect((paint.road_motorway as unknown[]).slice(0, 9)).toEqual(['interpolate', ['linear'], ['zoom'], 5, 'hsl(26, 87%, 62%)', 6, '#fc8', 14.6, '#fc8'])
   const day = { ...paint }
   dressStreets(map, { night: true })
-  expect(brightness(paint.road_minor as string)).toBeLessThan(brightness('#ffffff') * .75)
+  expect(brightness((paint.road_minor as string[])[4])).toBeLessThan(brightness('#ffffff') * .75)
   expect(paint.road_motorway).not.toEqual(day.road_motorway)
   expect([paint['demo-route-line'], paint.boundary_3]).toEqual([day['demo-route-line'], day.boundary_3])
   // Con cada cambio de luz se vuelve a llamar: si sigue siendo de noche no se repinta nada.
@@ -45,19 +47,13 @@ test('las calles se apagan de noche y por la mañana vuelven, sin tocar la ruta 
   expect(paint).toEqual(day)
 })
 
-test('si anochece estando dentro del coche, dentro se ve asfalto oscuro y al salir las calles de noche', () => {
+test('de cerca las calles son de asfalto, más oscuro en las principales; las vías del tren no cambian', () => {
   const { map, paint } = fakeMap()
   dressStreets(map, { night: false })
-  dressStreets(map, { inside: true })
-  const asphalt = paint.road_minor as string
-  expect(paint.road_motorway).toBe(asphalt)
+  const near = (id: string) => ((paint[id] as unknown[]).at(-1) as string[]).at(-1)!
+  expect(brightness(near('road_motorway'))).toBeLessThan(brightness(near('road_minor')))
+  expect(brightness(near('road_minor'))).toBeLessThan(brightness('#808080'))
   expect(paint.road_major_rail).toBe('#bbb')
-  dressStreets(map, { night: true })
-  expect(brightness(paint.road_minor as string)).toBeLessThan(brightness(asphalt))
-  dressStreets(map, { inside: false })
-  expect(paint.road_minor).toBe(streetAtNight('#fff'))
-  dressStreets(map, { night: false })
-  expect(paint.road_minor).toBe('#fff')
 })
 
 test('las capas que se añaden después también se oscurecen', () => {

@@ -1,9 +1,9 @@
-import type { Map as MapLibreMap } from 'maplibre-gl'
+import type { ExpressionSpecification, Map as MapLibreMap } from 'maplibre-gl'
 import { atNight, toHex, type Rgb } from './landscapeLight'
 
-/** El color de las calles, en un solo sitio: cambia de noche y al mirar desde dentro del coche. */
+/** El color de las calles, en un solo sitio: de lejos, los del mapa; de cerca, los de verdad. Y todo cambia de noche. */
 
-interface Look { night: boolean; inside: boolean }
+interface Look { night: boolean }
 
 interface Streets extends Look {
   /** Cómo venía cada una en el estilo, y lo último que se le ha puesto. */
@@ -11,11 +11,14 @@ interface Streets extends Look {
   shown: Map<string, unknown>
 }
 
-const ASPHALT = '#63676c'
-const KERB = '#a39d92'
-/** Aceras y bordillos más marcados: las calles blancas se perdían sobre el suelo claro. */
-const MARKED_KERB = '#aaa49c'
-const MARKED = new Set(['road_minor_casing', 'road_service_track_casing', 'bridge_street_casing', 'bridge_service_track_casing'])
+/** Las vías principales, más oscuras: de cerca ya no las distingue el amarillo. */
+const ASPHALT = { main: '#5f6062', middle: '#69696a', minor: '#747371' }
+const DIRT = '#bda982'
+const KERB = '#8d877d'
+export const SIDEWALK = '#b9b0a2'
+/** Por debajo es un mapa, con las vías principales en amarillo para orientarse; por encima, una calle. */
+const MAP_ZOOM = 14.6
+const STREET_ZOOM = 15.6
 const LINES = new Set(['transportation', 'aeroway', 'waterway'])
 
 const streets = new WeakMap<MapLibreMap, Streets>()
@@ -54,27 +57,44 @@ export function streetAtNight(value: unknown): unknown {
   return value
 }
 
-/** Desde dentro la calle es de asfalto; las vías y los caminos se quedan como en el mapa. */
-function seen(id: string, usual: unknown, inside: boolean): unknown {
-  if (!inside || /rail|path|pedestrian|waterway|aeroway/.test(id)) return usual
-  return id === 'lane-centre' ? '#ffffff' : id.endsWith('_casing') ? KERB : ASPHALT
+/** Los nombres, oscuros sobre el mapa y blancos sobre el asfalto. */
+export function nameOnAsphalt(map: MapLibreMap, id: string): void {
+  const near = { 'text-color': '#ffffff', 'text-halo-color': '#3c4046', 'text-halo-width': 1.6 } as const
+  for (const [name, value] of Object.entries(near) as [keyof typeof near, string | number][]) {
+    const styled = map.getPaintProperty(id, name)
+    if (typeof styled === typeof value) map.setPaintProperty(id, name, ['step', ['zoom'], styled, STREET_ZOOM, value] as unknown as ExpressionSpecification)
+  }
+}
+
+const unlessDirt = (asphalt: unknown) => ['case', ['any', ['==', ['get', 'surface'], 'unpaved'], ['all', ['==', ['get', 'class'], 'track'], ['!=', ['get', 'surface'], 'paved']]], DIRT, asphalt]
+
+/** El mismo asfalto, para una capa que lleva todas las vías juntas. */
+export const asphaltByClass = () => unlessDirt(['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], ASPHALT.main, ['secondary', 'tertiary'], ASPHALT.middle, ASPHALT.minor]) as ExpressionSpecification
+
+/** De cerca la calle es de asfalto; las vías del tren y los caminos se quedan como en el mapa. */
+function paved(id: string, styled: unknown): unknown {
+  if (!/^(road|bridge|tunnel)_/.test(id) || /rail|path|pedestrian/.test(id)) return styled
+  const near = id.endsWith('_casing') ? KERB : unlessDirt(/motorway|trunk/.test(id) ? ASPHALT.main : /secondary|_link/.test(id) ? ASPHALT.middle : ASPHALT.minor)
+  // Algunos colores ya cambian con el zoom, y eso no se puede meter dentro de otro cambio: se alarga el suyo.
+  const far = Array.isArray(styled) && styled[0] === 'interpolate' ? [...styled.slice(3), MAP_ZOOM, styled[styled.length - 1]] : [MAP_ZOOM, styled]
+  return ['interpolate', ['linear'], ['zoom'], ...far, STREET_ZOOM, near]
 }
 
 /** Sin `look` repasa las que haya nuevas; con él, solo hace algo si cambia. */
 export function dressStreets(map: MapLibreMap, look?: Partial<Look>): void {
   const before = streets.get(map)
   if (before && look && (Object.keys(look) as (keyof Look)[]).every((key) => before[key] === look[key])) return
-  const now: Streets = { night: false, inside: false, usual: new Map(), shown: new Map(), ...before, ...look }
+  const now: Streets = { night: false, usual: new Map(), shown: new Map(), ...before, ...look }
   streets.set(map, now)
   for (const layer of map.getStyle().layers) {
     if (layer.type !== 'line' || !('source-layer' in layer) || !LINES.has(layer['source-layer'] ?? '')) continue
     const { id } = layer
     if (!now.usual.has(id)) {
       const styled = map.getPaintProperty(id, 'line-color')
-      now.usual.set(id, MARKED.has(id) ? MARKED_KERB : styled)
+      now.usual.set(id, paved(id, styled))
       now.shown.set(id, styled)
     }
-    const daylight = seen(id, now.usual.get(id), now.inside)
+    const daylight = now.usual.get(id)
     const colour = now.night ? streetAtNight(daylight) : daylight
     if (colour === undefined || colour === now.shown.get(id)) continue
     now.shown.set(id, colour)

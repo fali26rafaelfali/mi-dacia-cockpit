@@ -112,7 +112,8 @@ test('al salir el mapa queda como estaba', () => {
   enterSeat(map, route)
   expect(limits.pitch).toBeGreaterThan(99)
   expect(limits.clamped).toBe(false)
-  expect(paint.road_minor).not.toBe('#fff')
+  // El asfalto ya es el mismo dentro y fuera.
+  expect(paint.road_minor).toBe('#fff')
   expect(paint.road_major_rail).toBe('#bbb')
   expect(shown).toEqual({ label_town: 'none' })
   leaveSeat(map, route)

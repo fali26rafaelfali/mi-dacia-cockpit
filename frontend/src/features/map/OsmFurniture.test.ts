@@ -17,7 +17,7 @@ function fakeMap() {
     hasImage: () => true, addSource: vi.fn(), on: vi.fn(), once: vi.fn(), triggerRepaint: vi.fn(), setLayoutProperty: vi.fn(),
     addLayer: ({ id }: { id: string }) => layers.push(id),
     getLayer: (id: string) => layers.includes(id) ? {} : undefined,
-    getSource: () => ({ setData }),
+    getSource: (id: string) => ({ setData: id === 'osm-road-furniture' ? setData : vi.fn() }),
     getCenter: () => { const [lng, lat] = toCoordinate([0, 0]); return { lng, lat } },
     moveLayer: (id: string, before: string) => { layers.splice(layers.indexOf(id), 1); layers.splice(layers.indexOf(before), 0, id) },
   }
@@ -64,7 +64,7 @@ test('los árboles quedan justo debajo de los edificios y las señales por encim
   const { map, layers } = fakeMap()
   installOsmFurniture(map)
   await loadRealOsmFurniture(map, north(600), new AbortController().signal)
-  expect(layers).toEqual(['osm-zebras', 'osm-trees', 'building-3d', 'osm-side-signs', 'osm-signs', 'osm-peaks'])
+  expect(layers).toEqual(['osm-zebras', 'rotondas-suelo', 'rotondas-sombra', 'rotondas', 'osm-trees', 'building-3d', 'osm-side-signs', 'osm-signs', 'osm-peaks'])
 })
 
 test('las casillas seguidas se piden en un solo recuadro', () => {

@@ -4,7 +4,8 @@ import { installManeuverPreview, scaleManeuverPreview } from './Maneuvers3D'
 import { ON_THE_GROUND, createDrawing } from './mapDrawing'
 import { laneMeasures, laneWidth, realWidth, scaleStreets } from './scale'
 import type { RouteIncident } from '../traffic/traffic'
-import { dressStreets } from './streetColours'
+import { dressStreets, nameOnAsphalt } from './streetColours'
+import { installStreetSurface, scaleStreetSurface } from './streetSurface'
 import type { Coordinate, DriveRoute, RoutePoint } from './types'
 import { pointAtDistance } from './useDemoDrive'
 import { sliceRoute } from './vehicleMotion'
@@ -84,13 +85,14 @@ export function installRouteLayers(map: MapLibreMap): void {
   const buildings = layers.find(({ id }) => id === 'building-3d')?.id ?? layers.find(({ type }) => type === 'symbol')?.id
   const names = layers.find(({ id }) => id.startsWith('highway-name'))?.id
   const layout = { 'line-cap': 'round' as const, 'line-join': 'round' as const }
-  // La raya del centro: sin ella no se ve que el coche va por su lado. En las de un sentido no hay.
   const roads = layers.find((layer) => 'source-layer' in layer && layer['source-layer'] === 'transportation')
   if (roads && 'source' in roads) {
+    installStreetSurface(map, roads.source, buildings)
+    // La raya del centro: sin ella no se ve que el coche va por su lado. En las de un sentido solo la hay si caben dos carriles.
     map.addLayer({
       id: 'lane-centre', type: 'line', source: roads.source, 'source-layer': 'transportation', minzoom: 17,
-      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['match', ['get', 'class'], ['trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], ['!=', ['get', 'oneway'], 1], ['!=', ['get', 'ramp'], 1], ['!=', ['get', 'brunnel'], 'tunnel']],
-      paint: { 'line-color': ['match', ['get', 'class'], 'minor', '#c2bbaf', '#ffffff'], 'line-dasharray': [11, 15] },
+      filter: ['all', ['==', ['geometry-type'], 'LineString'], ['match', ['get', 'class'], ['motorway', 'trunk', 'primary', 'secondary', 'tertiary', 'minor'], true, false], ['any', ['!=', ['get', 'oneway'], 1], ['match', ['get', 'class'], ['motorway', 'trunk', 'primary'], true, false]], ['!=', ['get', 'ramp'], 1], ['!=', ['get', 'brunnel'], 'tunnel']],
+      paint: { 'line-color': ['match', ['get', 'class'], 'minor', '#a3a5a6', '#f1f0ea'], 'line-dasharray': [11, 15] },
     }, buildings)
   }
   map.addLayer({ id: 'demo-route-casing', type: 'line', source: 'demo-route', layout, paint: { 'line-color': '#0a3a73' } }, buildings)
@@ -113,7 +115,9 @@ export function installRouteLayers(map: MapLibreMap): void {
   })
   // Nombres de calle algo más grandes de cerca, que es cuando se leen conduciendo.
   for (const { id } of layers) {
-    if (id.startsWith('highway-name')) map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 14, 13, 17, 14.5, 19, 18])
+    if (!id.startsWith('highway-name')) continue
+    map.setLayoutProperty(id, 'text-size', ['interpolate', ['linear'], ['zoom'], 13, 12, 14, 13, 17, 14.5, 19, 18])
+    if (!id.endsWith('path')) nameOnAsphalt(map, id)
   }
   // Los comercios estorban al conducir: solo salen si se acerca mucho el mapa.
   if (map.getLayer('poi_r20')) map.setLayerZoomRange('poi_r20', 19.3, 24)
@@ -132,6 +136,7 @@ export function showRoute(map: MapLibreMap, route: DriveRoute): void {
   set('route-stops', { type: 'FeatureCollection', features: route.maneuvers.filter(({ type }) => type === 'waypoint').map(({ coordinate }) => ({ type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...coordinate] } })) })
   set('route-destination', { type: 'Feature', properties: {}, geometry: { type: 'Point', coordinates: [...end] } })
   scaleStreets(map, latitude)
+  scaleStreetSurface(map, latitude)
   if (map.getLayer('lane-centre')) map.setPaintProperty('lane-centre', 'line-width', realWidth(.17, latitude, () => .9))
   scaleRoute(map, route, false)
   // La flecha mide 12 px; ocupa la mitad del carril.

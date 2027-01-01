@@ -2,7 +2,6 @@ import type { Map as MapLibreMap } from 'maplibre-gl'
 import { CARS, carImage, type CarId } from '../../core/cars'
 import { showFromInside } from './landscape'
 import { scaleRoute } from './routeLayers'
-import { dressStreets } from './streetColours'
 import type { Coordinate, DriveRoute } from './types'
 import { moveCoordinate } from './vehicleMotion'
 
@@ -160,7 +159,6 @@ function hideNames(map: MapLibreMap): (() => void)[] {
 export function enterSeat(map: MapLibreMap, route: DriveRoute): void {
   if (usual.has(map)) return
   usual.set(map, { maxPitch: map.getMaxPitch(), fovDeg: map.getVerticalFieldOfView(), restore: hideNames(map) })
-  dressStreets(map, { inside: true })
   map.setCenterClampedToGround(false)
   map.setMaxPitch(110)
   map.dragPan.disable()
@@ -173,7 +171,6 @@ export function leaveSeat(map: MapLibreMap, route: DriveRoute): void {
   if (!before) return
   usual.delete(map)
   before.restore.forEach((undo) => undo())
-  dressStreets(map, { inside: false })
   map.setVerticalFieldOfView(before.fovDeg)
   map.setMaxPitch(before.maxPitch)
   map.setCenterClampedToGround(true)

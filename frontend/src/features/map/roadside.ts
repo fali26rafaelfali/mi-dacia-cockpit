@@ -1,5 +1,6 @@
 import { LANE_OFFSET_M, roadStretch } from './scale'
 import { StreetMap, LineIndex, arrivalBearing, bearingOf, flatPlane, gap, sameWay, shift, type Nearby, type Spot, type Street } from './streetMap'
+import { planIslands, type IslandPiece } from './roundabouts'
 import type { Coordinate, DriveRoute } from './types'
 import { routeHeading } from './vehicleMotion'
 
@@ -28,9 +29,13 @@ export interface RoadSign {
 export const TREE_KINDS = ['palmera', 'pino', 'naranjo', 'ficus', 'frondoso'] as const
 export type TreeKind = typeof TREE_KINDS[number]
 
+/** Matas y piedras de jardín, en el orden en que están dibujadas. */
+export const GARDEN_KINDS = ['arbusto', 'adelfa', 'lavanda', 'flores', 'roca'] as const
+export type GardenKind = typeof GARDEN_KINDS[number]
+
 export interface StreetTree {
   coordinate: Coordinate
-  kind: TreeKind
+  kind: TreeKind | GardenKind
   /** Entre 0 y 1, siempre el mismo para el mismo árbol: elige su dibujo y su tamaño. */
   variety: number
   heightM?: number
@@ -48,6 +53,8 @@ export interface Roadside {
   zebras: Coordinate[][][]
   trees: StreetTree[]
   lamps: StreetLamp[]
+  /** Las isletas de las rotondas, por piezas. */
+  islands: IslandPiece[]
 }
 
 /** La ruta se dibuja en el carril derecho y puede salirse del borde de una calle estrecha. */
@@ -172,7 +179,7 @@ const nearest = <T>(hits: Nearby<T>[]) => hits.reduce<Nearby<T> | null>((best, h
 /** Coloca lo que hay junto a un tramo de la ruta con los datos de OSM que ya se tienen. */
 export function planRoadside(elements: readonly OsmElement[], route: DriveRoute, fromM = 0, toM = Number.POSITIVE_INFINITY): Roadside {
   const points = route.points.filter(({ distanceM }) => distanceM >= fromM - 40 && distanceM <= toM + 40)
-  if (points.length < 2) return { signs: [], zebras: [], trees: [], lamps: [] }
+  if (points.length < 2) return { signs: [], zebras: [], trees: [], lamps: [], islands: [] }
   const { toSpot, toCoordinate } = flatPlane(points[0].coordinate)
   const lane = new LineIndex<'ruta'>()
   lane.add(points.map(({ coordinate }) => toSpot(coordinate)), 'ruta', points[0].distanceM)
@@ -274,7 +281,10 @@ export function planRoadside(elements: readonly OsmElement[], route: DriveRoute,
 
   const signs = [...keepOwn(own), ...keepOthers(others, own.map(({ spot }) => spot))]
     .map(({ icon, kind, spot, mine }) => ({ coordinate: toCoordinate(spot), icon, own: mine, rank: RANK[kind] }))
-  return { signs, zebras, ...plant() }
+  const planted = elements.flatMap(({ type, lat, lon, tags }) => type === 'node' && tags?.natural === 'tree' && lat !== undefined && lon !== undefined ? [toSpot([lon, lat])] : [])
+  const { pieces, trees: centres, yields } = planIslands(elements, streets, { toSpot, toCoordinate }, (spot) => lane.near(spot, TREES_REACH_M).length > 0, planted)
+  const { trees, lamps } = plant()
+  return { signs, zebras: [...zebras, ...yields], trees: [...centres, ...trees], lamps, islands: pieces }
 
   function plant(): Pick<Roadside, 'trees' | 'lamps'> {
     const trees: { item: StreetTree; awayM: number }[] = []

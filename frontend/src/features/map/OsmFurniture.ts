@@ -8,6 +8,7 @@ import { metresToPixels } from './scale'
 import { PLATE_PX, addSignImages } from './signIcons'
 import { lightOf } from './landscape'
 import { TreeLayer } from './treeLayer'
+import { ISLANDS, ISLAND_LAYERS, installIslands, islandFeatures } from './roundabouts'
 import type { DriveRoute } from './types'
 import { projectOnRoute } from './vehicleMotion'
 
@@ -75,6 +76,7 @@ export function installOsmFurniture(map: MapLibreMap): void {
     filter: ['==', ['get', 'kind'], 'zebra'],
     paint: { 'fill-color': '#ffffff', 'fill-opacity': ['interpolate', ['linear'], ['zoom'], 17, 0, 17.6, .92] },
   })
+  installIslands(map)
   const trees = new TreeLayer('osm-trees', lightOf)
   map.addLayer(trees)
   furniture.set(map, { trees, batches: [], peaks: [], arranged: false })
@@ -125,7 +127,7 @@ function arrange(map: MapLibreMap, state: Furniture, latitude: number): void {
   const buildings = map.getLayer('building-3d') ? 'building-3d' : undefined
   if (!buildings) return
   if (map.getLayer('osm-zebras')) map.moveLayer('osm-zebras', map.getLayer('next-maneuver-casing') ? 'next-maneuver-casing' : buildings)
-  if (map.getLayer('osm-trees')) map.moveLayer('osm-trees', buildings)
+  for (const id of [...ISLAND_LAYERS, 'osm-trees']) if (map.getLayer(id)) map.moveLayer(id, buildings)
 }
 
 /** Pinta lo que se sepa de este tramo de la ruta. */
@@ -145,6 +147,7 @@ function show(map: MapLibreMap, { trees, batches, peaks }: Furniture, route: Dri
   ]
   const source = map.getSource('osm-road-furniture') as GeoJSONSource | undefined
   source?.setData({ type: 'FeatureCollection', features })
+  ;(map.getSource(ISLANDS) as GeoJSONSource | undefined)?.setData(islandFeatures(roadside.islands))
   return features.length + roadside.trees.length + roadside.lamps.length
 }
 

@@ -11,6 +11,7 @@ import { createLightFade } from './lightFade'
 import { RainLayer, type Weather } from './rainLayer'
 import { SlopePainter } from './reliefSlopes'
 import { SkyLayer } from './skyLayer'
+import { lightIslands } from './roundabouts'
 import { dressStreets } from './streetColours'
 import type { DriveRoute } from './types'
 
@@ -204,6 +205,7 @@ export function relight(map: MapLibreMap): void {
   const night = light.litWindows > NIGHT_WINDOWS / 2
   for (const [layer, colour] of GROUND) setPaint(map, layer, layer === 'background' ? 'background-color' : 'fill-color', night ? atNight(colour) : colour)
   dressStreets(map, { night })
+  lightIslands(map, night)
   // Sobre el suelo oscuro el azul de siempre se apagaba.
   setPaint(map, 'demo-route-line', 'line-color', night ? '#4da6ff' : '#1f86f5')
   sky.setLight(light)

@@ -144,7 +144,7 @@ export interface DriveHudProps {
   arrow: string
   /** El giro que viene justo después de este. */
   then?: ThenInstruction | null
-  /** Un radar o una zona de bajas emisiones que está al llegar. */
+  /** Un radar, un accidente, un atasco o una zona de bajas emisiones que está al llegar. */
   roadAlert?: { icon: IconName; title: string; detail?: string } | null
   destination: string
   /** «1 parada · peaje · bajas emisiones», lo que haya antes de llegar. */

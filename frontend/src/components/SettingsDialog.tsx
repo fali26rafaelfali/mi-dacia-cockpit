@@ -4,16 +4,18 @@ import { FUEL_TYPES, type CockpitSettings, type EnvironmentalLabel } from '../co
 import { CAMERAS_DATE } from '../features/alerts/data'
 import { FUELS } from '../features/fuel/fuelPrices'
 import type { RecordedVoice } from '../features/voice/recordedVoice'
+import type { TrafficStatus } from '../features/traffic/useTraffic'
 import { DialogFrame } from './DialogFrame'
 import { Switch } from './Fields'
 import { Icon } from './Icon'
+import { TrafficSettings } from './TrafficSettings'
 
 const DEFAULT_WARNING_KPH = 120
 const STEP_KPH = 5
 const LABELS: [label: EnvironmentalLabel, name: string][] = [['none', 'No tiene'], ['B', 'B, amarilla'], ['C', 'C, verde'], ['ECO', 'ECO'], ['0', '0, azul']]
 const camerasDate = new Date(`${CAMERAS_DATE}T12:00`).toLocaleDateString('es-ES', { day: 'numeric', month: 'long', year: 'numeric' })
 
-export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupported, recordedVoice, onTestVoice, wakeWanted, wakeLabel, onToggleWake, onClose }: {
+export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupported, recordedVoice, onTestVoice, wakeWanted, wakeLabel, onToggleWake, trafficKey, onTrafficKey, trafficStatus, onClose }: {
   settings: CockpitSettings
   onChange: (patch: Partial<CockpitSettings>) => void
   /** También cambia la ruta que se esté siguiendo. */
@@ -25,6 +27,9 @@ export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupporte
   wakeWanted: boolean
   wakeLabel: string
   onToggleWake: () => void
+  trafficKey: string
+  onTrafficKey: (key: string) => boolean
+  trafficStatus: TrafficStatus
   onClose: () => void
 }) {
   const { voiceEnabled, speedWarningKph, fuelType, labels } = settings
@@ -65,6 +70,7 @@ export function SettingsDialog({ settings, onChange, onAvoidTolls, voiceSupporte
       </>}
       <Switch label="Radares y zonas de bajas emisiones" detail="Avisa antes de llegar, también sin cobertura" checked={settings.radarAlertsEnabled} onChange={(checked) => onChange({ radarAlertsEnabled: checked })} />
       {settings.radarAlertsEnabled && <p className="cockpit-dialog__note">Son los radares fijos y de tramo que publica la DGT (lista del {camerasDate}). Faltan los móviles, los municipales y los de Cataluña y el País Vasco, y puede faltar alguna zona: mandan siempre las señales. Datos: DGT, CC BY 4.0, y OpenStreetMap.</p>}
+      <TrafficSettings enabled={settings.trafficEnabled} onEnabled={(trafficEnabled) => onChange({ trafficEnabled })} apiKey={trafficKey} onKey={onTrafficKey} status={trafficStatus} />
       <Switch label="Bloquear en marcha" detail="Solo quedan el destino por voz y el SOS" checked={settings.lockWhileMoving} onChange={(checked) => onChange({ lockWhileMoving: checked })} />
       <label className="cockpit-select cockpit-select--row"><span>Combustible del coche</span>
         <select value={fuelType} onChange={(event) => onChange({ fuelType: event.target.value as CockpitSettings['fuelType'] })}>{FUEL_TYPES.map((type) => <option key={type} value={type}>{FUELS[type].label}</option>)}</select>

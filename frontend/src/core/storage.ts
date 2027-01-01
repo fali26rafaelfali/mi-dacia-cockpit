@@ -72,6 +72,7 @@ export function parseSettings(value: unknown): CockpitSettings {
     car: CAR_IDS.includes(saved.car!) ? saved.car! : DEFAULT_SETTINGS.car,
     labels: Object.fromEntries(CAR_IDS.flatMap((id) => ENVIRONMENTAL_LABELS.includes(labels[id]!) ? [[id, labels[id]]] : [])),
     radarAlertsEnabled: saved.radarAlertsEnabled !== false,
+    trafficEnabled: saved.trafficEnabled === true,
     lockWhileMoving: saved.lockWhileMoving !== false,
     voiceEnabled: typeof saved.voiceEnabled === 'boolean' ? saved.voiceEnabled : DEFAULT_SETTINGS.voiceEnabled,
     recordedVoice: saved.recordedVoice !== false,

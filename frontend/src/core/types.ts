@@ -55,6 +55,8 @@ export interface CockpitSettings {
   motionEnabled: boolean
   /** Avisar de los radares fijos y de las zonas de bajas emisiones. */
   radarAlertsEnabled: boolean
+  /** Avisar del tráfico y los accidentes. Hace falta además una clave, que no se guarda con los ajustes. */
+  trafficEnabled: boolean
   /** En marcha solo se puede hablar: ni menús ni ventanas. */
   lockWhileMoving: boolean
   overspeedToleranceKmh: number
@@ -262,6 +264,7 @@ export const DEFAULT_SETTINGS: CockpitSettings = {
   wakeLockEnabled: true,
   motionEnabled: false,
   radarAlertsEnabled: true,
+  trafficEnabled: false,
   lockWhileMoving: true,
   overspeedToleranceKmh: 5,
 }
